@@ -3,7 +3,7 @@ name: Android ARM64 Build
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'build/v0.1.8-apk']
 
 permissions:
   contents: read
