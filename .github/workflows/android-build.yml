@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'build/v0.1.8-apk']
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
