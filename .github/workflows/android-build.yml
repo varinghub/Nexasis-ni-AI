@@ -33,10 +33,10 @@ jobs:
           flutter-version: '3.47.7'
           channel: stable
           cache: true
-      - name: Install Android toolchain
-        run: |
-          sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.0.12077973 cmake;3.22.1'
       - name: Flutter dependencies
         run: flutter pub get
       - name: Analyze
