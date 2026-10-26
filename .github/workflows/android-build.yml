@@ -3,6 +3,8 @@ name: Android ARM64 Build
 on:
   workflow_dispatch:
   push:
+    branches: [main, 'build/v0.1.8-apk']
+  pull_request:
     branches: [main]
 
 permissions:
@@ -33,9 +35,8 @@ jobs:
           cache: true
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-      - name: Install Android toolchain
-        run: |
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.0.12077973 cmake;3.22.1'
       - name: Flutter dependencies
         run: flutter pub get
       - name: Analyze
