@@ -1,0 +1,32 @@
+Nexasis-ni-AI 0.1.5 (6)
+22 October 2026
+
+Fixes: input clear and delayed dictation; immediate Send composer reset;
+blank new chat on cold launch/idle Activity close with saved History available;
+semantic backup validation and failed-load overwrite protection.
+Background generation and Retry from 0.1.4 retained.
+Application ID: com.varinghub.nexasisni.testing
+Development signing key unchanged from 0.1.2–0.1.4.
+Install as an update; do not uninstall or clear data.
+Original 0.1.1 uses a separate app ID; no cross-app migration is included.
+Device-specific data loss cause is unconfirmed. This fix cannot recreate data
+that has already been deleted. Real iQOO/Android16 tests remain required.
+
+Validation completed so far:
+- 41 Flutter tests passed (35 prior regressions plus 6 new lifecycle/input/history tests).
+- Flutter analyze: no issues.
+- Full fresh ARM64 native/Android assembleDebug: successful.
+- APK v2 signature verified; unchanged Test certificate SHA256:
+  503a7d8fde7ef528a3d8f89c120fc2ac3afb5bf00d66095053e83ed08122cecd
+- APK version0.1.5/code6, ARM64-only, min33/target36 verified.
+- ZIP CRC, native ELF bounds/architecture, 16KB ELF and ZIP alignment passed.
+- No hidden synchronization files or INTERNET permission in the APK.
+- Android service tests are retained from 0.1.4; not rerun for this release.
+- No physical Android16/iQOO device was attached.
+
+Toolchain: Flutter3.47.7/Dart3.13.5, ZuluJDK17.0.17, Gradle9.3.1,
+SDK36/build-tools36.0.0, NDK27.0.12077973, CMake3.22.1.
+See HISTORY-AND-INPUT-v0.1.5.md for phone acceptance checks.
+
+
+APK SHA256: bee5991b4a53745814bdcca3df88fdbc2897704b15a611b062e2acb552a44b3c

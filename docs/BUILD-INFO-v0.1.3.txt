@@ -1,0 +1,47 @@
+Nexasis-ni-AI 0.1.3 (4) — recovery fix test build, 22 October 2026
+
+Install over Nexasis-ni-AI Test 0.1.2. Do not uninstall or clear data.
+Same applicationId com.varinghub.nexasisni.testing and same development certificate.
+This does not update the original com.varinghub.nexasisni 0.1.1 application.
+After upgrading, load a model once to establish the saved model preference.
+Subsequent app launches attempt to reload that model, subject to available RAM.
+If a model restore is interrupted, repeated automatic attempts are disabled to
+avoid a startup crash loop. Manual Unload disables auto-restore until a new Load.
+
+Fixes:
+- Query and attachment filename journaled before OCR/inference starts.
+- Partial answer checkpoint every 2 seconds; abrupt termination can still lose
+  the latest uncheckpointed text. Attachment bytes are not in the journal.
+- Interrupted request restored as explicitly incomplete; not silently discarded.
+- Completed request IDs prevent duplicate recovery after commit/journal cleanup.
+- History writes serialized, flushed and atomically renamed, with last-good backup.
+- History read failures shown instead of silently returning an empty history.
+- Most recent saved conversation restored on startup.
+- Last successfully loaded model remembered and reload attempted on startup.
+  Loading shown in status; Send disabled during model operations.
+
+Validation:
+31 Flutter tests passed, including journal persistence before OCR completes,
+interrupted image recovery, duplicate prevention on second initialization,
+corrupt-primary backup fallback, clipboard/newline and prior streaming tests.
+Flutter analyze: no issues.
+Standard Gradle assembleDebug: BUILD SUCCESSFUL.
+APK ZIP integrity, signature and 16 KB alignment passed; ARM64 only;
+minSDK33, targetSDK36, no INTERNET permission. OCR data remains bundled.
+Same test certificate SHA256:
+503a7d8fde7ef528a3d8f89c120fc2ac3afb5bf00d66095053e83ed08122cecd
+
+Limits:
+No physical phone was connected. The cause of the image-triggered refresh or
+process loss is not established or claimed fixed. These changes repair request
+persistence and state restoration. Slow inference, OCR accuracy and memory
+pressure still require phone testing. Models cannot remain resident after their
+process is terminated. Large-model reload can fail; previous completed chats
+remain independent of model loading.
+
+Build: Flutter3.47.7/Dart3.13.5, JDK17, SDK36/build-tools36.0.0,
+NDK27.0.12077973, CMake3.22.1, Gradle9.3.1. See README.md for build commands.
+Keep android/test-signing/nexasis-testing.jks for future test-build updates.
+This is a public development key, not a production signing key.
+
+APK SHA256: 7d7e1c284234a177585c7fd774680c8f44f6975f2fed8671c7bfced6ecb19241

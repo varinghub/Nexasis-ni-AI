@@ -1,0 +1,11 @@
+Nexasis-ni-AI 0.1.1 (versionCode 2)
+Package com.varinghub.nexasisni. Android 13+ (min SDK 33), target/compile SDK 36, ARM64 only.
+Flutter 3.47.7 / Dart 3.13.5 / real JDK 17.0.17 / Gradle 9.3.1 / NDK 27.0.12077973 / CMake 3.22.1.
+Engine: llama.cpp v0.7.0; pinned commit 620d2225cc436ab0b001e3200e590e3b286ef9ab, source in third_party/llama-v0.7.0.
+Changed: Gemma 4 architecture support, Jinja prompt templates and final-answer parsing; thinking disabled; optimized native CPU code (-O3); streamed final text with request IDs, token count and elapsed time. Stale/cancelled replies cannot overwrite an active query. Model import, chat history, package/storage paths and explicit fresh-launch loading retained.
+Validation: flutter analyze clean; 24 Flutter tests passed. The streaming test verifies that partial text is visible while generation is pending, old request IDs are ignored, and cancellation does not persist a late reply.
+Real-model Linux host smoke tests used the exact JNI C++ source with Google Gemma 4 E4B QAT Q4_0 and Qwen2.5 1.5B Instruct Q4_K_M. Both passed arithmetic text generation (4), multi-turn history (Varinder), nonempty streamed callbacks, cancellation, long-context errors, unload and invalid-GGUF handling.
+Physical Android inference speed and memory have not been measured. Host results do not establish phone performance.
+Build: Android Kotlin, DEX and optimized ARM64 native compilation completed. Gradle packaging was disrupted by externally synchronized temporary files and immutable cache modification errors. Final Flutter assets were freshly assembled with Flutter; Android SDK D8 merged compiled DEX; AAPT-linked resources and native libraries were packaged, zipaligned to 16 KiB and signed with Android SDK apksigner. The Flutter engine was unchanged from the verified 0.1.0 baseline.
+Verification: APK v2 signature valid, same signing certificate as 0.1.0, package/version/SDK/ARM64 confirmed, no INTERNET permission. Native JNI dependencies are Android system libraries only. See SHA256SUMS-v0.1.1.txt.
+Model weights are not bundled. No project Git repository was created or pushed.

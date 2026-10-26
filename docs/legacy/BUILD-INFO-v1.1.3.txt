@@ -1,0 +1,59 @@
+Nexasis AI
+==========
+
+Release: 1.1.3
+Version code: 7
+Package: com.localaiassistant.local_ai_assistant
+Minimum Android: API 24
+Target Android: API 36
+
+Files
+-----
+APK: Nexasis-AI-v1.1.3-build7-release.apk
+Source: Nexasis-AI-v1.1.3-build7-source.zip
+APK SHA-256: 664f3de1b204d6b8a8ac117f3519f5b380cb2c422919b93b74869e20e60c034c
+
+Fixes
+-----
+- Visual JSON is now generated only when the user explicitly requests a
+  diagram, flowchart, chart, timeline or other visual representation.
+- Email drafting, rewriting, proofreading, summaries and ordinary questions
+  are instructed to return only the requested written answer.
+- Visual-schema objects incorrectly returned inside a `json` fence are safely
+  recognized. They are rendered only for explicit visual requests; otherwise
+  the unsolicited machine-readable appendix is removed.
+- Normal JSON/code blocks that do not match the visual schema remain visible.
+- Existing Auto/Manual model routing, image optimization, context settings,
+  history and attachment behavior remain unchanged.
+
+Verification
+------------
+- Dart static analysis: PASS (No issues found)
+- Visual parser standalone smoke tests: PASS (3/3)
+- Flutter release APK build: PASS
+- APK ZIP integrity: PASS
+- APK Signature Scheme v2: PASS
+- Manifest identity: PASS
+  - package: com.localaiassistant.local_ai_assistant
+  - versionName: 1.1.3
+  - versionCode: 7
+  - minSdkVersion: 24
+  - targetSdkVersion: 36
+- Full Flutter widget-test runner: NOT EXECUTED because the sandbox
+  flutter_tester subprocess crashed with SIGSEGV before loading tests. No test
+  assertion executed or failed in that attempt.
+
+Signing and installation note
+-----------------------------
+This APK is signed with the Android debug certificate generated in the current
+temporary build environment. Its certificate differs from the earlier build 6
+testing APK. Android may therefore reject an in-place update. If that occurs,
+back up any information required from build 6, uninstall it, and install build
+7. This is a testing build and is not Play Store/production signed.
+
+Runtime verification
+--------------------
+After installation, repeat the WFH/email prompt. Expected behavior: only the
+email and relevant written guidance are shown; the raw flowchart JSON appendix
+is absent. Also test an explicit “show this as a flowchart” prompt and a normal
+“provide configuration as JSON” prompt.

@@ -1,0 +1,64 @@
+Nexasis-ni-AI 0.1.2 (3) — bug-fix test build
+
+Changes:
+- Keyboard Enter inserts a newline; the on-screen Send button sends.
+- Conversation toolbar Copy copies all user/assistant messages and filenames.
+  Each response retains its separate copy button.
+- Attachment picker enabled for UTF-8 text/code/config files, images and PDF.
+- Open-source bundled Tesseract English OCR supplies image/PDF text to the local model.
+  No image understanding or diagram interpretation. No runtime downloads/network.
+  PDF limit: 5 pages. Image/PDF size limit: 25 MB. UTF-8 text limit: 1 MB.
+  Actual model context is 2048 tokens including up to 256 reply tokens: long
+  attachments are rejected by the tokenizer; they are not silently truncated.
+- Attachment text retained in local history for follow-up questions.
+- Gemma preflight no longer demands all mmap weights fit in currently free RAM.
+  Old model/context unloaded before checking Android memory pressure.
+  This does NOT guarantee a 5 GB model fits or runs acceptably on an 8 GB phone.
+- Explicit token positions, checked template-part tokenization, simplified
+  technical prompt, repetition penalty, and repeated-token-loop error handling.
+  Detected loops fail explicitly and are not saved as successful chat history.
+- Three missing upstream llama.cpp files restored from pinned commit
+  620d2225cc436ab0b001e3200e590e3b286ef9ab (no upstream differences).
+
+Signing / data:
+The original 0.1.1 debug signing key is unavailable. The test package uses
+com.varinghub.nexasisni.testing and launcher label Nexasis-ni-AI Test.
+It installs alongside the existing app; old chats/models remain in the old app.
+Models must be imported into the test app separately.
+The included android/test-signing/nexasis-testing.jks is a DEVELOPMENT ONLY
+key (password android, alias androiddebugkey). It preserves future test updates.
+Never use this publicly distributed test key for production distribution.
+
+Build requirements: Flutter 3.47.7 / Dart 3.13.5, JDK17, Android platform36,
+build-tools36.0.0, NDK27.0.12077973, CMake3.22.1, Gradle9.3.1, ARM64.
+Build command (Linux/macOS):
+  export FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true
+  export ORG_GRADLE_PROJECT_sideBySide=true
+  flutter pub get
+  flutter build apk --debug --target-platform android-arm64
+Build command (PowerShell):
+  $env:FLUTTER_SUPPRESS_ANALYTICS='true'
+  $env:DART_SUPPRESS_ANALYTICS='true'
+  $env:ORG_GRADLE_PROJECT_sideBySide='true'
+  flutter pub get
+  flutter build apk --debug --target-platform android-arm64
+Do not copy android/local.properties between machines; Flutter generates it.
+
+Validation and limits:
+28 Flutter tests passed (newline, complete clipboard transcript, text/code
+attachment prompt, OCR-to-model wiring, follow-up context, prior tests).
+Exact JNI built and exercised with real Qwen2.5 1.5B Q4_K_M on Linux:
+short replies, history, progress, cancel, overflow, unload and invalid model.
+Apache prompt tested fresh and with history. Reported gibberish was NOT
+reproduced on host, including baseline. Responses still contained factual
+errors, so technical answer correctness and on-phone issue resolution remain
+unverified. OCR native code requires actual Android device validation.
+This is a test build, not a claim that all model-quality issues are resolved.
+
+Android build completed successfully with standard Gradle assembleDebug.
+Final build: 51 tasks; 12 executed, 39 up-to-date.
+Package verified: com.varinghub.nexasisni.testing, version 0.1.2 (3), min33/target36.
+APK v2 signature verified; ZIP integrity and 16 KB alignment passed.
+ARM64 only; bundled OCR data present; no INTERNET permission.
+Test certificate SHA256: 503a7d8fde7ef528a3d8f89c120fc2ac3afb5bf00d66095053e83ed08122cecd
+APK SHA256: 89808f90930c12d537a655fddc1ffff5c892dec11bd0eea1b0aeef2dde96e5ba

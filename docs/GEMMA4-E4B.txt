@@ -1,0 +1,12 @@
+Nexasis-ni-AI v0.1.1: Gemma 4 E4B text mode
+Engine: llama.cpp v0.7.0, commit 620d2225cc436ab0b001e3200e590e3b286ef9ab.
+Official model: google/gemma-4-E4B-it-qat-q4_0-gguf
+Download only gemma-4-E4B_q4_0-it.gguf (about 5.15 GB):
+https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/main/gemma-4-E4B_q4_0-it.gguf?download=true
+mmproj and MTP/draft files are not used by this text-only app.
+Install APK > Local Model Library > Import GGUF > choose file > Load.
+The import copies the download into app-private storage, so allow more than twice the model file size while importing. You can remove the original download after a successful import.
+Close other apps before loading. Load success depends on currently available physical RAM; storage size is not RAM usage. Phone inference speed and memory must be checked on the user's device.
+Context: 2048 tokens including reply. Reply: 256 tokens. Thinking disabled. Live final-answer text, token count and elapsed time are shown during generation.
+Jinja chat template and Gemma 4 response parser preserve conversation formatting and return final text only.
+Native engine is optimized even in the debug APK. No Internet permission; no RAG; weights not bundled.

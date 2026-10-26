@@ -1,0 +1,10 @@
+Nexasis-ni-AI v0.1.0 debug ARM64
+Android 13+ (min SDK 33), target SDK 36, package com.varinghub.nexasisni.
+Flutter 3.47.7 / JDK 17.0.17 / Gradle 9.3.1 / NDK 27.0.12077973.
+Build: assembleDebug succeeded after JNI integration. ARM64-only APK contents and signature verified; no INTERNET permission.
+flutter analyze: no issues. flutter test: 23 passed.
+GGUF import/private storage; manual load/unload/delete; on-device llama.cpp text generation; cancellation/context/memory errors; retained chat history and voice/TTS. No RAG. Model weights not included.
+Start with Qwen2.5 1.5B Instruct Q4_K_M GGUF; 3B Q4_K_M needs more free RAM.
+Physical-phone inference and voice/TTS have not been tested here.
+Build: install Flutter 3.47.7, JDK 17, Android SDK 36, NDK 27.0.12077973, CMake 3.22.1; flutter pub get; flutter analyze; flutter test; flutter build apk --debug --target-platform android-arm64. Use fresh GRADLE_USER_HOME if existing cache is corrupted.
+No project repository created or pushed.

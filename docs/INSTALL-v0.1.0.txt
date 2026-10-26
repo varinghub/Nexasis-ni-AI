@@ -1,0 +1,5 @@
+Install Nexasis-ni-AI-v0.1.0-arm64-debug.apk on Android 13+ ARM64.
+Open Model Library > Import GGUF > select Qwen2.5 1.5B Instruct Q4_K_M.gguf > Load.
+After import, enable airplane mode and send a text message. Model loading is manual on every fresh launch.
+Models and chat history stay in app-private storage; uninstalling removes them.
+Speech recognition/TTS require offline language/voice data already installed on the phone.
