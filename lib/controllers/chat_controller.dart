@@ -591,9 +591,14 @@ class ChatController extends ChangeNotifier {
           : (_contextMessages()..add({'role': 'user', 'content': requestText}));
       if (messages.isNotEmpty && messages.first['role'] == 'system') {
         final base = messages.first['content']?.toString() ?? '';
+        final alreadyHasLanguageRule =
+            base.contains('LANGUAGE RULE:') ||
+            base.contains('LANGUAGE OVERRIDE:');
         messages[0] = {
           'role': 'system',
-          'content': '$base\n\n${AppConfig.languageInstruction(requestText)}',
+          'content': alreadyHasLanguageRule
+              ? base
+              : '$base\n\n${AppConfig.languageInstruction(requestText)}',
         };
       }
       _retryText = requestText;
