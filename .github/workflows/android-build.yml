@@ -3,7 +3,7 @@ name: Android ARM64 Build
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'build/v0.1.8-apk']
+    branches: [main, 'build/v0.1.8-apk', 'build/v0.1.9-language']
   pull_request:
     branches: [main]
 
