@@ -246,7 +246,7 @@ class ChatController extends ChangeNotifier {
             question: pending['question'] as String? ?? 'Interrupted request',
             response: partial.isEmpty
                 ? '[Request interrupted before an answer was saved. Please retry.]'
-                : '$partial\n\n[Interrupted response recovered; this answer is incomplete.]',
+                : '$partial\n\nResponse incomplete — tap Retry to continue.',
             selectedAttachment: name == null
                 ? null
                 : SelectedAttachment(
@@ -589,6 +589,18 @@ class ChatController extends ChangeNotifier {
                 .map((message) => Map<String, dynamic>.from(message))
                 .toList()
           : (_contextMessages()..add({'role': 'user', 'content': requestText}));
+      if (messages.isNotEmpty && messages.first['role'] == 'system') {
+        final base = messages.first['content']?.toString() ?? '';
+        final alreadyHasLanguageRule =
+            base.contains('LANGUAGE RULE:') ||
+            base.contains('LANGUAGE OVERRIDE:');
+        messages[0] = {
+          'role': 'system',
+          'content': alreadyHasLanguageRule
+              ? base
+              : '$base\n\n${AppConfig.languageInstruction(requestText)}',
+        };
+      }
       _retryText = requestText;
       _retryMessages = messages
           .map((message) => Map<String, dynamic>.from(message))

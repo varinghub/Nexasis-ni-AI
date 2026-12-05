@@ -70,7 +70,17 @@ class MainActivity : FlutterActivity(), RecognitionListener {
 
     override fun onResume() {
         super.onResume()
+        // Re-attach the process-owned Flutter engine after split-screen,
+        // picture-in-picture or background recreation so the cached surface
+        // is connected to the visible Activity again.
+        ChatRuntime.attach(this)
         ChatRuntime.updateScreen()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        ChatRuntime.attach(this)
+        window.decorView.post { window.decorView.invalidate() }
     }
     fun ensureNotificationPermission() {
         val preferences = getSharedPreferences("notification_permission", MODE_PRIVATE)

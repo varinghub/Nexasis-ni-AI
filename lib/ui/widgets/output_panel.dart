@@ -194,6 +194,9 @@ class _OutputPanelState extends State<OutputPanel> {
                                 : null,
                             padding: const EdgeInsets.fromLTRB(16, 16, 22, 24),
                             messages: messages,
+                            latestMetadata: controller.activeModel == null
+                                ? null
+                                : '${controller.activeModel} · ${controller.generationSeconds}s · ${controller.generationTokens} tokens',
                           ),
                         ),
                       ),
@@ -282,12 +285,14 @@ class ConversationTranscript extends StatelessWidget {
     this.controller,
     this.physics,
     this.padding = EdgeInsets.zero,
+    this.latestMetadata,
   });
 
   final List<ChatMessage> messages;
   final ScrollController? controller;
   final ScrollPhysics? physics;
   final EdgeInsetsGeometry padding;
+  final String? latestMetadata;
   static const VisualAnswerParser _visualParser = VisualAnswerParser();
 
   @override
@@ -323,6 +328,7 @@ class ConversationTranscript extends StatelessWidget {
           exchangeNumber: responseNumbers[index] ?? 1,
           markdown: document.markdown,
           visuals: document.visuals,
+          metadata: index == messages.length - 1 ? latestMetadata : null,
         );
       },
     );
@@ -399,11 +405,13 @@ class _AssistantMessageCard extends StatelessWidget {
     required this.exchangeNumber,
     required this.markdown,
     required this.visuals,
+    this.metadata,
   });
 
   final int exchangeNumber;
   final String markdown;
   final List<VisualSpec> visuals;
+  final String? metadata;
 
   @override
   Widget build(BuildContext context) {
@@ -412,7 +420,6 @@ class _AssistantMessageCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
-        border: Border.all(color: colors.outlineVariant),
         borderRadius: const BorderRadius.only(
           topLeft: Radius.circular(18),
           topRight: Radius.circular(18),
@@ -454,6 +461,16 @@ class _AssistantMessageCard extends StatelessWidget {
               ),
             ],
           ),
+          if (metadata != null && metadata!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                metadata!,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
           MarkdownRenderer(markdown: markdown),
           VisualAnswerRenderer(visuals: visuals),
         ],
