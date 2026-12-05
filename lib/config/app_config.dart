@@ -34,6 +34,8 @@ Use Markdown and fenced code blocks. Do not output internal reasoning.
     }
     if (RegExp(r'^(please\s+)?(answer|reply|respond)\s+in\s+(roman\s+)?hindi\b')
             .hasMatch(normalized) ||
+        RegExp(r'^(please\s+)?(answer|reply|respond)\s+in\s+hinglish\b')
+            .hasMatch(normalized) ||
         normalized.startsWith('hinglish mein') ||
         normalized.startsWith('hinglish me') ||
         normalized.startsWith('roman hindi mein') ||

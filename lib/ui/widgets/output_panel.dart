@@ -323,6 +323,9 @@ class ConversationTranscript extends StatelessWidget {
           exchangeNumber: responseNumbers[index] ?? 1,
           markdown: document.markdown,
           visuals: document.visuals,
+          metadata: index == messages.length - 1 && widget.controller.activeModel != null
+              ? '${widget.controller.activeModel} · ${widget.controller.generationSeconds}s · ${widget.controller.generationTokens} tokens'
+              : null,
         );
       },
     );
@@ -399,11 +402,13 @@ class _AssistantMessageCard extends StatelessWidget {
     required this.exchangeNumber,
     required this.markdown,
     required this.visuals,
+    this.metadata,
   });
 
   final int exchangeNumber;
   final String markdown;
   final List<VisualSpec> visuals;
+  final String? metadata;
 
   @override
   Widget build(BuildContext context) {
@@ -412,7 +417,6 @@ class _AssistantMessageCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
-        border: Border.all(color: colors.outlineVariant),
         borderRadius: const BorderRadius.only(
           topLeft: Radius.circular(18),
           topRight: Radius.circular(18),
@@ -454,6 +458,16 @@ class _AssistantMessageCard extends StatelessWidget {
               ),
             ],
           ),
+          if (metadata != null && metadata!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                metadata!,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
           MarkdownRenderer(markdown: markdown),
           VisualAnswerRenderer(visuals: visuals),
         ],

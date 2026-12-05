@@ -246,7 +246,7 @@ class ChatController extends ChangeNotifier {
             question: pending['question'] as String? ?? 'Interrupted request',
             response: partial.isEmpty
                 ? '[Request interrupted before an answer was saved. Please retry.]'
-                : '$partial\n\n[Interrupted response recovered; this answer is incomplete.]',
+                : partial,
             selectedAttachment: name == null
                 ? null
                 : SelectedAttachment(
