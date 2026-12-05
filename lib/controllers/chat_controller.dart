@@ -589,6 +589,13 @@ class ChatController extends ChangeNotifier {
                 .map((message) => Map<String, dynamic>.from(message))
                 .toList()
           : (_contextMessages()..add({'role': 'user', 'content': requestText}));
+      if (messages.isNotEmpty && messages.first['role'] == 'system') {
+        final base = messages.first['content']?.toString() ?? '';
+        messages[0] = {
+          'role': 'system',
+          'content': '$base\n\n${AppConfig.languageInstruction(requestText)}',
+        };
+      }
       _retryText = requestText;
       _retryMessages = messages
           .map((message) => Map<String, dynamic>.from(message))
