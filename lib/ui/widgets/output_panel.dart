@@ -194,6 +194,9 @@ class _OutputPanelState extends State<OutputPanel> {
                                 : null,
                             padding: const EdgeInsets.fromLTRB(16, 16, 22, 24),
                             messages: messages,
+                            latestMetadata: controller.activeModel == null
+                                ? null
+                                : '${controller.activeModel} · ${controller.generationSeconds}s · ${controller.generationTokens} tokens',
                           ),
                         ),
                       ),
@@ -282,12 +285,14 @@ class ConversationTranscript extends StatelessWidget {
     this.controller,
     this.physics,
     this.padding = EdgeInsets.zero,
+    this.latestMetadata,
   });
 
   final List<ChatMessage> messages;
   final ScrollController? controller;
   final ScrollPhysics? physics;
   final EdgeInsetsGeometry padding;
+  final String? latestMetadata;
   static const VisualAnswerParser _visualParser = VisualAnswerParser();
 
   @override
@@ -323,9 +328,7 @@ class ConversationTranscript extends StatelessWidget {
           exchangeNumber: responseNumbers[index] ?? 1,
           markdown: document.markdown,
           visuals: document.visuals,
-          metadata: index == messages.length - 1 && widget.controller.activeModel != null
-              ? '${widget.controller.activeModel} · ${widget.controller.generationSeconds}s · ${widget.controller.generationTokens} tokens'
-              : null,
+          metadata: index == messages.length - 1 ? latestMetadata : null,
         );
       },
     );
