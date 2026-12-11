@@ -88,6 +88,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             Text('Application', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 10),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.speed_rounded),
+                title: const Text('Last generation'),
+                subtitle: Text(
+                  widget.controller.activeModel == null
+                      ? 'No response generated yet'
+                      : '${widget.controller.activeModel} · ${widget.controller.generationSeconds}s · ${widget.controller.generationTokens} tokens',
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
             TextField(
               controller: _nameController,
               decoration: const InputDecoration(

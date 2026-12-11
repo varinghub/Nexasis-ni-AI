@@ -1,4 +1,8 @@
-# Latest checkpoint: 0.1.5 (6)
+# Historical checkpoint — October 22, 2026
+
+This file records the 0.1.4 and 0.1.5 builds. See [Build status](BUILD-STATUS.md) for the current APK and validation.
+
+## Checkpoint 0.1.5 (6)
 
 Composer clearing, stale speech rejection, blank startup with loaded History,
 idle host-close reset, semantic backup validation and overwrite protection added.

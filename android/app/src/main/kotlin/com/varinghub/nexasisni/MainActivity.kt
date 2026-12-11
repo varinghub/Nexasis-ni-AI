@@ -70,7 +70,17 @@ class MainActivity : FlutterActivity(), RecognitionListener {
 
     override fun onResume() {
         super.onResume()
+        // Re-attach the process-owned Flutter engine after split-screen,
+        // picture-in-picture or background recreation so the cached surface
+        // is connected to the visible Activity again.
+        ChatRuntime.attach(this)
         ChatRuntime.updateScreen()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        ChatRuntime.attach(this)
+        window.decorView.post { window.decorView.invalidate() }
     }
     fun ensureNotificationPermission() {
         val preferences = getSharedPreferences("notification_permission", MODE_PRIVATE)
@@ -158,7 +168,7 @@ class MainActivity : FlutterActivity(), RecognitionListener {
 
     private fun launchCamera() {
         try {
-            val folder = File(cacheDir, "attachments").apply { mkdirs() }
+            val folder = File(filesDir, "attachments").apply { mkdirs() }
             val file = File(folder, "camera_${System.currentTimeMillis()}.jpg")
             cameraOutputFile = file
             val outputUri = FileProvider.getUriForFile(
@@ -215,7 +225,7 @@ class MainActivity : FlutterActivity(), RecognitionListener {
         val originalName = queryDisplayName(uri)
             ?: "attachment_${System.currentTimeMillis()}"
         val safeName = originalName.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(120)
-        val folder = File(cacheDir, "attachments").apply { mkdirs() }
+        val folder = File(filesDir, "attachments").apply { mkdirs() }
         val destination = File(folder, "${System.currentTimeMillis()}_$safeName")
         try {
             contentResolver.openInputStream(uri).use { input ->

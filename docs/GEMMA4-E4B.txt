@@ -1,12 +1,27 @@
-Nexasis-ni-AI v0.1.1: Gemma 4 E4B text mode
-Engine: llama.cpp v0.7.0, commit 620d2225cc436ab0b001e3200e590e3b286ef9ab.
-Official model: google/gemma-4-E4B-it-qat-q4_0-gguf
-Download only gemma-4-E4B_q4_0-it.gguf (about 5.15 GB):
-https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/main/gemma-4-E4B_q4_0-it.gguf?download=true
-mmproj and MTP/draft files are not used by this text-only app.
-Install APK > Local Model Library > Import GGUF > choose file > Load.
-The import copies the download into app-private storage, so allow more than twice the model file size while importing. You can remove the original download after a successful import.
-Close other apps before loading. Load success depends on currently available physical RAM; storage size is not RAM usage. Phone inference speed and memory must be checked on the user's device.
-Context: 2048 tokens including reply. Reply: 256 tokens. Thinking disabled. Live final-answer text, token count and elapsed time are shown during generation.
-Jinja chat template and Gemma 4 response parser preserve conversation formatting and return final text only.
-Native engine is optimized even in the debug APK. No Internet permission; no RAG; weights not bundled.
+Nexasis-ni-AI 0.1.11 — Gemma 4 E4B notes
+
+The previously documented model file is gemma-4-E4B_q4_0-it.gguf
+from google/gemma-4-E4B-it-qat-q4_0-gguf, about 5.15 GB.
+
+Text chat
+Open Model Library, import the main model GGUF and tap Load.
+The app restores the last successfully loaded model after restart when memory permits.
+
+Media attachments
+Use Pair projector to select the matching mmproj GGUF for the exact model variant,
+then tap Load. The loaded card shows Vision and/or Audio when the runtime detects
+those capabilities. The app requires Vision for photo descriptions and video
+frames. Audio files and video sound require Audio capability. A draft/MTP model
+is unnecessary for this workflow.
+
+Storage and memory
+Import copies the selected GGUF files into app-private storage. Allow free
+storage for the copies alongside any downloaded originals. An 8 GB phone can
+still run out of available RAM with this model and its projector. Load success
+and response quality for this model pair have yet to be verified on a phone for
+this release.
+
+Runtime
+The normal text context is 2,048 tokens. Pairing a projector increases the
+context to 4,096. The current reply limit is 256 tokens. Check BUILD-STATUS.md
+for the latest APK validation and pending phone checks.

@@ -59,16 +59,16 @@ class _ModelLibraryScreenState extends State<ModelLibraryScreen> {
           padding: const EdgeInsets.all(20),
           children: [
             const Text(
-              'Import a GGUF, then tap Load. Text chat runs entirely on this phone. No Ollama, Internet or RAG.',
+              'Import a GGUF, then tap Load. Text and supported media are processed on this phone.',
               style: TextStyle(fontSize: 16),
             ),
             const SizedBox(height: 12),
             const Text(
-              'Gemma 4 E4B: import gemma-4-E4B_q4_0-it.gguf (Google QAT, about 5.15 GB). Download the text model separately; mmproj and draft/MTP files are not needed for text chat.',
+              'For photos, audio or video, import a compatible multimodal GGUF. Tap Pair projector to select its matching mmproj GGUF, then load the model. The loaded card shows Vision and/or Audio capability.',
             ),
             const SizedBox(height: 12),
             const Text(
-              'Text mode · Thinking off · Context: 2048 tokens · Reply: up to 256 tokens. Models stay in app-private storage. Reload a model after a fresh launch. Offline voice/TTS requires installed device language data.',
+              'Vision supports photos and sampled video frames. Audio uses up to the first 20 seconds of a clip. Text chat works with a text-only GGUF.',
             ),
             const SizedBox(height: 16),
             FilledButton.icon(
@@ -114,9 +114,35 @@ class _ModelLibraryScreenState extends State<ModelLibraryScreen> {
                       Text(
                         '${((m['sizeBytes'] as num) / 1073741824).toStringAsFixed(2)} GB · ${m['loaded'] == true ? 'Loaded' : 'Stored'}',
                       ),
+                      Text(
+                        [
+                          if (m['projector'] == true) 'Projector paired',
+                          if (m['vision'] == true) 'Vision',
+                          if (m['audio'] == true) 'Audio',
+                          if (m['projector'] != true) 'Text chat',
+                        ].join(' · '),
+                      ),
                       Wrap(
                         spacing: 12,
                         children: [
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => _action('pair', m['name'] as String),
+                            child: Text(
+                              m['projector'] == true
+                                  ? 'Replace projector'
+                                  : 'Pair projector',
+                            ),
+                          ),
+                          if (m['projector'] == true)
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () =>
+                                        _action('unpair', m['name'] as String),
+                              child: const Text('Remove projector'),
+                            ),
                           TextButton(
                             onPressed: busy
                                 ? null

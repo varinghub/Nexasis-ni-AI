@@ -43,6 +43,7 @@ void main() {
           'text': 'AH00526: Syntax error',
           'pagesProcessed': 1,
         },
+        'extractDocumentText' => 'Quarterly budget: 40',
         'generateLocal' => 'Check apachectl configtest.',
         _ => null,
       };
@@ -157,6 +158,75 @@ void main() {
     );
   });
   test(
+    'Photo description and restored Retry send the image rather than OCR',
+    () async {
+      picked = {...picked, 'name': 'photo.jpg', 'mimeType': 'image/jpeg'};
+      await controller.chooseAttachment('gallery');
+      await controller.send('Is photo ko describe karo');
+      await controller.initialize();
+      controller.selectSession(controller.sessions.single);
+      await controller.retry();
+      final requests = calls.where((call) => call.method == 'generateLocal');
+      expect(requests, hasLength(2));
+      for (final call in requests) {
+        final arguments = call.arguments as Map;
+        expect(arguments['mediaPath'], picked['path']);
+        expect(arguments['mediaKind'], 'image');
+        expect(
+          (arguments['messages'] as List).last['content'],
+          'Is photo ko describe karo',
+        );
+      }
+      expect(
+        calls.where((call) => call.method == 'extractAttachmentText'),
+        isEmpty,
+      );
+      expect(
+        controller.sessions.single.messages.where((m) => m.role == 'user'),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'Audio and video use the native media path with an empty composer',
+    () async {
+      for (final entry in {'clip.m4a': 'audio', 'clip.mp4': 'video'}.entries) {
+        picked = {
+          ...picked,
+          'name': entry.key,
+          'mimeType': 'application/octet-stream',
+        };
+        await controller.chooseAttachment('document');
+        await controller.send('');
+        final arguments =
+            calls.lastWhere((c) => c.method == 'generateLocal').arguments
+                as Map;
+        expect(arguments['mediaKind'], entry.value);
+        expect(arguments['mediaPath'], picked['path']);
+        expect(
+          (arguments['messages'] as List).last['content'],
+          contains(entry.value),
+        );
+      }
+    },
+  );
+
+  test('Office files use offline document extraction', () async {
+    picked = {...picked, 'name': 'budget.xlsx'};
+    await controller.chooseAttachment('document');
+    await controller.send('Summarize this spreadsheet');
+    final extract = calls.singleWhere((c) => c.method == 'extractDocumentText');
+    expect((extract.arguments as Map)['format'], 'xlsx');
+    final arguments =
+        calls.lastWhere((c) => c.method == 'generateLocal').arguments as Map;
+    expect(arguments['mediaKind'], isNull);
+    expect(
+      (arguments['messages'] as List).last['content'],
+      contains('Quarterly budget: 40'),
+    );
+  });
+  test(
     'Pending image request is durable before OCR or generation completes',
     () async {
       picked = {...picked, 'name': 'error.png', 'mimeType': 'image/png'};
@@ -215,7 +285,7 @@ void main() {
     expect(controller.answer, isEmpty);
     expect(
       controller.sessions.single.messages.last.content,
-      contains('incomplete'),
+      allOf(contains('Partial explanation'), contains('incomplete')),
     );
     expect(calls.any((call) => call.method == 'restoreLocalModel'), isTrue);
     await controller.initialize();
@@ -357,6 +427,11 @@ void main() {
       before,
     );
     expect((second['messages'] as List).last['content'], contains('AH00526'));
+    expect(controller.currentSession!.messages.map((message) => message.role), [
+      'user',
+      'assistant',
+      'assistant',
+    ]);
     expect(
       controller.currentSession!.messages
           .lastWhere((m) => m.role == 'user')
@@ -384,11 +459,65 @@ void main() {
               as Map;
       expect(second['messages'], first['messages']);
       expect(
+        controller.currentSession!.messages.where((m) => m.role == 'user'),
+        hasLength(1),
+      );
+      expect(
         calls.where((call) => call.method == 'extractAttachmentText').length,
         before,
       );
     },
   );
+
+  test('Local prompt distinguishes Hindi, Hinglish and English', () async {
+    const prompts = {
+      'Answer in Hindi': 'Hindi using Devanagari script',
+      'Answer in Hinglish': 'Hinglish/Roman Hindi using Roman script',
+      'Answer in English': 'Reply only in English',
+    };
+    for (final entry in prompts.entries) {
+      await controller.send(entry.key);
+      final call = calls.lastWhere((call) => call.method == 'generateLocal');
+      final messages = (call.arguments as Map)['messages'] as List;
+      expect(messages.first['content'], contains(entry.value));
+    }
+  });
+
+  test('Response metadata survives reopening History', () async {
+    final generation = Completer<String>();
+    final requestId = Completer<String>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getStoragePath') return directory.path;
+      if (call.method == 'generateLocal') {
+        requestId.complete((call.arguments as Map)['requestId'] as String);
+        return generation.future;
+      }
+      return null;
+    });
+    final sending = controller.send('Show the response metadata');
+    final id = await requestId.future;
+    // ignore: deprecated_member_use
+    await messenger.handlePlatformMessage(
+      channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('localGenerationProgress', {
+          'requestId': id,
+          'model': 'test-model.gguf',
+          'tokens': 7,
+          'phase': 'complete',
+        }),
+      ),
+      (_) {},
+    );
+    generation.complete('Local answer');
+    await sending;
+    await controller.initialize();
+    final response = controller.sessions.single.messages.last;
+    expect(response.responseModel, 'test-model.gguf');
+    expect(response.responseTokens, 7);
+    expect(response.responseMilliseconds, greaterThanOrEqualTo(0));
+    expect(response.responseMetadata, contains('test-model.gguf'));
+  });
   test(
     'Background lease covers OCR and ends after response is saved',
     () async {

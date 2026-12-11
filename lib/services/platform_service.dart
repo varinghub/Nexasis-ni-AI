@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../models/app_models.dart';
+
 class PlatformPickedFile {
   const PlatformPickedFile({
     required this.path,
@@ -221,6 +223,19 @@ class PlatformService {
     await _channel.invokeMethod<dynamic>('importLocalModel');
   }
 
+  Future<void> pairLocalProjector(String name) =>
+      _channel.invokeMethod<void>('pairLocalProjector', {'name': name});
+
+  Future<void> removeLocalProjector(String name) =>
+      _channel.invokeMethod<void>('removeLocalProjector', {'name': name});
+
+  Future<String> extractDocumentText(String path, String format) async =>
+      await _channel.invokeMethod<String>('extractDocumentText', {
+        'path': path,
+        'format': format,
+      }) ??
+      '';
+
   Future<void> loadLocalModel(String name) async {
     await _channel.invokeMethod<dynamic>('loadLocalModel', {'name': name});
   }
@@ -235,12 +250,15 @@ class PlatformService {
     List<Map<String, dynamic>> messages,
     double temperature, {
     String? requestId,
+    SelectedAttachment? media,
   }) async =>
       await _channel.invokeMethod<String>('generateLocal', {
         'messages': messages,
         'maxTokens': 256,
         'temperature': temperature,
         'requestId': requestId,
+        if (media != null) 'mediaPath': media.path,
+        if (media != null) 'mediaKind': media.kind.name,
       }) ??
       '';
 

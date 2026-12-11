@@ -106,6 +106,9 @@ class _AttachmentPreview extends StatelessWidget {
       AttachmentKind.image => Icons.image_outlined,
       AttachmentKind.pdf => Icons.picture_as_pdf_outlined,
       AttachmentKind.text => Icons.description_outlined,
+      AttachmentKind.document => Icons.description_outlined,
+      AttachmentKind.audio => Icons.audio_file_outlined,
+      AttachmentKind.video => Icons.video_file_outlined,
     };
     final size = attachment.sizeBytes < 1024
         ? '${attachment.sizeBytes} B'

@@ -1,129 +1,54 @@
-# Nexasis-ni-AI 0.1.5 — offline Android assistant
+# Nexasis-ni-AI 0.1.11
 
-Flutter + llama.cpp v0.7.0, Android 13+ / ARM64. Chat and attachment processing
-run locally, with no Ollama server, RAG, runtime model downloads or INTERNET permission.
-Model weights are not included.
+Nexasis-ni-AI is an offline Android 13+ assistant for ARM64 phones. Flutter provides the chat UI. The vendored llama.cpp v0.7.0 runtime runs GGUF models and media encoders on the phone. The app ships without model weights and declares zero INTERNET permissions.
 
-## Install this test build
+## Install or update
 
-The APK uses `com.varinghub.nexasisni.testing`, labeled **Nexasis-ni-AI Test**.
-It installs alongside 0.1.1 because the original APK signing key is unavailable.
-Updates from Test versions 0.1.2–0.1.4 retain the same private storage and signing
-key. Install directly over the Test app, without uninstalling or Clear data.
-The original 0.1.1 app has separate private data and needs a separate GGUF import
-on the first move to Test. The development signing key is included for updates.
+Build or locate `build/app/outputs/flutter-apk/app-debug.apk`. The default package is `com.varinghub.nexasisni`, version 0.1.11 (12).
 
-Open Model Library → Import GGUF → Load. The last successfully loaded model is restored on launch. A failed/interrupted restore disables repeated auto-load attempts; choose a smaller model manually.
-Gemma 4 E4B's roughly 5 GB GGUF may still exceed practical memory on an 8 GB phone;
-this build corrects an overly strict preflight, not the phone's RAM capacity.
+You can update the 0.1.10 debug build signed with the same certificate while keeping its chats, imported models, and saved attachments. Android checks the package ID and signing certificate. The local 0.1.9 APK uses a different signing certificate. If Android reports a signature mismatch, keep the existing app installed to preserve its private data. See [Build status](docs/BUILD-STATUS.md) for the certificate fingerprint and APK checksum.
 
-## Changes in 0.1.5 (6)
+## Load a model
 
-- Clear input stops dictation, removes its attachment and clears the editor.
-  Delayed voice callbacks cannot refill a cleared or submitted prompt.
-- Accepted Send clears the composer immediately; Retry retains the request.
-- Cold launch loads History and opens a blank New Chat. Finishing the idle
-  Android Activity clears the retained view. Switching apps/screen locking
-  during generation preserves the current request and foreground service.
-- History fallback validates conversation/message structure as well as JSON.
-  Invalid primary files cannot replace a valid backup; original invalid bytes
-  are retained separately when recovery succeeds. Unreadable history blocks
-  replacement and new generation rather than overwriting old conversations.
-- Same Test application ID, storage path and signing key as 0.1.2–0.1.4.
-  Install over the existing Test app; uninstalling or Clear data erases private
-  data. The original 0.1.1 app uses a separate ID and separate history.
+1. Open **Model Library** and tap **Import GGUF**.
+2. For media, choose a compatible multimodal GGUF and tap **Pair projector** on its model card. Select the matching `mmproj` GGUF for that exact model variant.
+3. Tap **Load**. Check the model card for **Vision** or **Audio** before attaching media.
 
-## Changes and usage
+A text-only GGUF is sufficient for chat, document text, and English OCR. Load success depends on free RAM and storage. The app attempts to restore the last successfully loaded model after restart. After an interrupted restore, select a model manually. See the [Gemma 4 E4B model notes](docs/GEMMA4-E4B.txt) for storage and memory considerations.
 
-- Enter inserts a newline. Tap the separate Send button to send.
-- Toolbar Copy copies the complete current conversation, including questions.
-  Each assistant response has a separate copy button.
-- Paperclip opens document, image and camera options.
-- UTF-8 code/config/text: TXT, Markdown, CSV, JSON, XML, YAML, logs, Bash, Python,
-  Terraform/HCL, SQL, JavaScript/TypeScript, Dart, Kotlin/Java, HTML/CSS,
-  INI/CONF/CFG, TOML, properties and Dockerfile. Limit: 1 MB.
-- Images and PDFs: bundled open-source Tesseract English OCR extracts text for
-  questions about screenshots/errors/logs. Images/PDFs up to 25 MB; PDF up to 5 pages.
-  This is **OCR text analysis**, not visual image or diagram understanding.
-  Word/Excel archives, ZIPs, executables and other binary formats are unsupported.
-- Extracted attachment text is retained locally for follow-up questions.
-- Context remains 2048 tokens including a reply of up to 256 tokens. Oversized
-  prompts/files fail explicitly; split the file or clear AI context.
-- Generation uses checked template tokenization, explicit positions, repetition
-  penalties and a repeated-token-loop stop. The reported Android gibberish was
-  not reproduced on Linux; resolution on the phone remains to be confirmed.
+## Attachments
 
-Offline voice/TTS requires device services and installed offline language data.
-Typed chat and OCR work independently of them.
+Open the paperclip menu and choose **Browse documents, audio or video**, **Screenshot or image**, or **Camera**. Enter a question or tap **Send** with just the attachment to use a default prompt.
 
-## Build
+| Input | Processing |
+| --- | --- |
+| Photo or screenshot | A vision-capable model receives the image for description. Requests to read text or explain an error can use bundled English OCR. |
+| PDF | A vision-capable model can analyze up to the first three page images. English OCR supports PDFs with up to five pages. |
+| Audio | An audio-capable model receives up to the first 20 seconds from a file Android can decode. |
+| Video | A vision-capable model receives up to three sampled frames. With audio support and a decodable track, it also receives up to the first 20 seconds of audio. |
+| Text and code | Reads UTF-8 or BOM-marked UTF-16, up to 1 MB. Long content is passed as an excerpt. |
+| Office and OpenDocument | Extracts readable text from DOCX, PPTX, XLSX, ODT, ODP, and ODS. |
 
-Flutter 3.47.7 / Dart 3.13.5; JDK17; Android SDK36/build-tools36.0.0;
-NDK27.0.12077973; CMake3.22.1; Gradle9.3.1. A first build downloads dependencies.
-Do not reuse another machine's `android/local.properties`.
+Picked files are limited to 25 MB. Media codec support depends on the phone. Legacy binary Office files, arbitrary archives, and executables are unsupported. For image-only Office documents, export the relevant pages as PDF or images.
+
+## Chat and recovery
+
+- Enter adds a newline. **Send** submits. Each reply records the model filename, elapsed time, and generated token count when available.
+- A fresh launch opens a blank chat. **History** keeps saved conversations and their attachment links. Retry reuses the last question and its attachment context, keeps earlier answers, and avoids duplicating the user message.
+- Android's foreground service keeps an active request running when the app moves to the background. The notification offers **Cancel** when permission is granted. If Android stops the process, History can recover text up to the last saved checkpoint. New attachments are kept in app-private storage.
+- Offline dictation and text-to-speech depend on device services and installed language data.
+
+## Build locally
+
+Use Flutter 3.47.7, Dart 3.13.5, JDK 17, Android SDK 36, build-tools 36.0.0, NDK 27.0.12077973, and CMake 3.22.1. The project pins Gradle 8.14, Android Gradle Plugin 8.11.1, and Kotlin 2.2.20. Configure `android/local.properties` with the local SDK paths. The first build may download build dependencies.
 
 ```sh
-export FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true
-export ORG_GRADLE_PROJECT_sideBySide=true
 flutter pub get
 flutter analyze
 flutter test
 flutter build apk --debug --target-platform android-arm64
 ```
 
-PowerShell uses `$env:ORG_GRADLE_PROJECT_sideBySide='true'` and equivalent
-`$env:` assignments for the analytics flags.
-The test key in `android/test-signing/` is public development material, password
-`android`, alias `androiddebugkey`. Never use it for production distribution.
+The default command builds `com.varinghub.nexasisni`. Use the default package for updates to the compatible 0.1.10 debug build. Historical notes for earlier packages are in [docs](docs/).
 
-Source includes the complete pinned engine under `third_party/llama-v0.7.0/`,
-commit `620d2225cc436ab0b001e3200e590e3b286ef9ab`.
-The exact same JNI can be built on Linux with `test/native_smoke/`.
-See `docs/BUILD-INFO-v0.1.4.txt` for validation and limitations.
-
-Legacy Ollama code is retained for baseline compatibility tests but not used
-by normal startup/chat. No user Git repository was created or pushed.
-
-## 0.1.3 recovery changes
-Questions and attachment metadata are checkpointed before OCR/inference. Partial
-text is checkpointed every two seconds; the latest uncheckpointed text can be
-lost if the process is killed. On launch, interrupted requests are recovered with
-an explicit incomplete-answer label. Original attachment bytes are not retained
-in the recovery journal; reattach the image if you need to retry OCR.
-History writes use atomic replacement with a last-good backup. Read errors are
-visible instead of being silently presented as an empty history. The most recent
-saved conversation is shown on launch. Already completed request IDs prevent
-duplicate recovery if the process stops between history commit and journal clear.
-This prevents unsaved-request loss; the image-triggered refresh/termination and
-slow inference still need physical-phone diagnosis. Auto-restore cannot keep a
-model in RAM after Android terminates the process, and large models can still fail.
-
-## 0.1.4 background generation and Retry
-
-Start a request while the app is open. A user-visible foreground service keeps
-OCR, prompt processing and native generation running when switching apps or
-locking the screen. Accept notification permission to see progress and Cancel.
-The service holds a bounded, renewed partial wake lock while the request is
-active. The app window stays awake while generating in the foreground; both
-locks are released on completion, Cancel or error. No foreground service is
-left running when idle.
-
-The Flutter engine, JNI model manager and OCR worker are process-owned. Closing
-or recreating the Activity no longer unloads the model or destroys an active
-request. Returning to the app reconnects to that same engine and conversation.
-Android force-stop/process termination and manufacturer battery restrictions
-can still stop work; the recovery journal remains the fallback. No physical
-iQOO was available to validate manufacturer-specific background behavior.
-
-Use the conversation toolbar Retry button to regenerate the last question.
-Completed image/file requests reuse their extracted text and original prompt
-context, excluding the previous answer. This also works after reopening saved
-history. Retry appends a new exchange so the previous answer remains visible.
-If OCR itself was interrupted and the cached source file has been removed,
-reattach the original file. Retry is explicit, never an automatic retry loop.
-
-For local Android service tests (Robolectric Android15/API35 on JDK17):
-`./android/gradlew -p android testDebugUnitTest -PsideBySide=true`
-These check notification Cancel, stale request IDs, wake-lock renewal after nine
-minutes, completion cleanup and unexpected service destruction. They do not
-replace a real Android16 background/lock-screen test.
+The C++ build uses the local [vendored engine](third_party/LLAMA-VERSION.txt). A Linux text-model JNI harness is available in [test/native_smoke](test/native_smoke/README.md).

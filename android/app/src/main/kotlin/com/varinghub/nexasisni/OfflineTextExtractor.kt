@@ -15,8 +15,10 @@ import java.io.File
 class OfflineTextExtractor(private val context: Context) {
     fun extract(path: String, pdf: Boolean): Map<String, Any> {
         val file = File(path)
-        val cache = context.cacheDir.canonicalFile
-        require(file.canonicalPath.startsWith(cache.path + File.separator)) { "Attachment must be selected using the file picker." }
+        val attachmentRoots = listOf(File(context.filesDir, "attachments"), context.cacheDir)
+        require(attachmentRoots.any { file.canonicalPath.startsWith(it.canonicalPath + File.separator) }) {
+            "Attachment must be selected using the file picker."
+        }
         require(file.isFile && file.length() in 1..(25L * 1024 * 1024)) { "Select a nonempty image/PDF smaller than 25 MB." }
         val root = File(context.filesDir, "ocr")
         val model = File(root, "tessdata/eng.traineddata")

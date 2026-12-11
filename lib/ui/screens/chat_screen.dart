@@ -218,12 +218,12 @@ class _ChatScreenState extends State<ChatScreen> {
             const ListTile(
               title: Text('Attach for offline analysis'),
               subtitle: Text(
-                'Images and PDFs use English OCR. Visual diagrams are not interpreted.',
+                'Photos and video need a vision model. Audio needs a model with audio support.',
               ),
             ),
             ListTile(
               leading: const Icon(Icons.description_outlined),
-              title: const Text('Document or code file'),
+              title: const Text('Browse documents, audio or video'),
               onTap: () => Navigator.pop(context, 'document'),
             ),
             ListTile(

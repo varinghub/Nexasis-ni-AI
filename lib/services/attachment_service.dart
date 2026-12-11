@@ -16,43 +16,29 @@ class AttachmentService {
     'png',
     'webp',
     'bmp',
+    'heic',
+    'heif',
+    'gif',
+    'avif',
   };
-  static const Set<String> _textExtensions = {
-    'txt',
-    'md',
-    'markdown',
-    'csv',
-    'json',
-    'xml',
-    'log',
-    'yaml',
-    'yml',
-    'sh',
-    'bash',
-    'py',
-    'tf',
-    'tfvars',
-    'hcl',
-    'conf',
-    'cfg',
-    'ini',
-    'properties',
-    'sql',
-    'js',
-    'ts',
-    'dart',
-    'kt',
-    'java',
-    'html',
-    'css',
-    'toml',
-    'dockerfile',
-    'env',
-    'service',
-    'socket',
-    'timer',
-    'j2',
-    'tfstate',
+  static const _audioExtensions = {
+    'wav',
+    'mp3',
+    'flac',
+    'm4a',
+    'aac',
+    'ogg',
+    'opus',
+    'amr',
+  };
+  static const _videoExtensions = {'mp4', 'm4v', 'webm', 'mkv', '3gp', 'mov'};
+  static const _documentExtensions = {
+    'docx',
+    'pptx',
+    'xlsx',
+    'odt',
+    'odp',
+    'ods',
   };
 
   Future<SelectedAttachment?> pickDocument() async =>
@@ -73,23 +59,13 @@ class AttachmentService {
         ? AttachmentKind.image
         : (extension == 'pdf' || mime == 'application/pdf')
         ? AttachmentKind.pdf
-        : (_textExtensions.contains(extension) ||
-              mime.startsWith('text/') ||
-              {
-                'dockerfile',
-                'jenkinsfile',
-                'makefile',
-                'vagrantfile',
-              }.contains(file.name.toLowerCase()) ||
-              file.name.toLowerCase().startsWith('dockerfile.'))
-        ? AttachmentKind.text
-        : null;
-    if (kind == null) {
-      throw AssistantFailure(
-        FailureType.unsupportedAttachment,
-        'Unsupported attachment “${file.name}”. Select an image, PDF, TXT, Markdown, CSV, JSON, XML, YAML, or log file.',
-      );
-    }
+        : (_audioExtensions.contains(extension) || mime.startsWith('audio/'))
+        ? AttachmentKind.audio
+        : (_videoExtensions.contains(extension) || mime.startsWith('video/'))
+        ? AttachmentKind.video
+        : _documentExtensions.contains(extension)
+        ? AttachmentKind.document
+        : AttachmentKind.text;
     return SelectedAttachment(
       path: file.path,
       name: file.name,
@@ -111,7 +87,7 @@ class AttachmentService {
         if (text.trim().isEmpty) {
           throw const AssistantFailure(
             FailureType.unsupportedAttachment,
-            'No readable English text found. This build reads image/PDF text with offline OCR; it cannot interpret visual diagrams.',
+            'OCR found no readable English text. To describe the image or PDF visually, load a vision GGUF and pair its matching mmproj in Model Library.',
           );
         }
         return PreparedAttachment(
@@ -133,20 +109,72 @@ class AttachmentService {
             'Select a nonempty UTF-8 text file smaller than 1 MB.',
           );
         }
-        String content;
-        try {
-          content = utf8.decode(bytes);
-        } on FormatException {
+        final content = _decodeText(bytes);
+        if (content == null) {
           throw const AssistantFailure(
             FailureType.unsupportedAttachment,
-            'The selected text file is not valid UTF-8 text.',
+            'This file uses an unsupported binary format or character encoding. Export it as text, PDF, or a supported Office document.',
           );
         }
-        return PreparedAttachment(
-          promptNote:
-              '\n\n--- BEGIN ATTACHMENT: ${attachment.name} ---\n$content\n--- END ATTACHMENT ---',
+        return _textExcerpt(attachment.name, content);
+      case AttachmentKind.document:
+        final text = await _platform.extractDocumentText(
+          attachment.path,
+          _extension(attachment.name),
         );
+        if (text.trim().isEmpty) {
+          throw const AssistantFailure(
+            FailureType.unsupportedAttachment,
+            'No readable document text was found. For image-only pages, export them as a PDF or images.',
+          );
+        }
+        return _textExcerpt(attachment.name, text, extracted: true);
+      case AttachmentKind.audio:
+      case AttachmentKind.video:
+        throw StateError('Audio and video require the native media input.');
     }
+  }
+
+  PreparedAttachment _textExcerpt(
+    String name,
+    String text, {
+    bool extracted = false,
+  }) {
+    const limit = 4500;
+    final excerpt = text.length > limit ? text.substring(0, limit) : text;
+    final coverage = text.length > limit
+        ? ' This is the first $limit characters.'
+        : extracted
+        ? ' Extraction covers readable document text.'
+        : '';
+    return PreparedAttachment(
+      promptNote:
+          '\n\n--- BEGIN ATTACHMENT: $name ---$coverage\n$excerpt\n--- END ATTACHMENT ---',
+    );
+  }
+
+  String? _decodeText(List<int> bytes) {
+    String text;
+    if (bytes.length >= 2 &&
+        ((bytes[0] == 0xff && bytes[1] == 0xfe) ||
+            (bytes[0] == 0xfe && bytes[1] == 0xff))) {
+      if (bytes.length.isOdd) return null;
+      final littleEndian = bytes.first == 0xff;
+      text = String.fromCharCodes([
+        for (var i = 2; i < bytes.length; i += 2)
+          if (littleEndian)
+            bytes[i] | (bytes[i + 1] << 8)
+          else
+            (bytes[i] << 8) | bytes[i + 1],
+      ]);
+    } else {
+      try {
+        text = utf8.decode(bytes);
+      } on FormatException {
+        return null;
+      }
+    }
+    return RegExp(r'[\x00-\x08\x0e-\x1f]').hasMatch(text) ? null : text;
   }
 
   String _extension(String name) {

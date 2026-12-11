@@ -56,7 +56,7 @@ class AssistantFailure implements Exception {
   String toString() => message;
 }
 
-enum AttachmentKind { image, pdf, text }
+enum AttachmentKind { image, pdf, text, audio, video, document }
 
 class SelectedAttachment {
   const SelectedAttachment({
@@ -113,7 +113,11 @@ class ChatMessage {
     this.attachmentName,
     this.attachmentPath,
     this.attachmentKind,
+    this.attachmentUsesMedia = false,
     this.pagesProcessed,
+    this.responseModel,
+    this.responseMilliseconds,
+    this.responseTokens,
   });
 
   final String role;
@@ -124,7 +128,21 @@ class ChatMessage {
   final String? attachmentName;
   final String? attachmentPath;
   final String? attachmentKind;
+  final bool attachmentUsesMedia;
   final int? pagesProcessed;
+  final String? responseModel;
+  final int? responseMilliseconds;
+  final int? responseTokens;
+
+  String? get responseMetadata {
+    final parts = [
+      ?responseModel,
+      if (responseMilliseconds != null)
+        '${(responseMilliseconds! / 1000).toStringAsFixed(1)}s',
+      if (responseTokens != null) '$responseTokens tokens',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 
   Map<String, dynamic> toJson() => {
     'role': role,
@@ -135,7 +153,12 @@ class ChatMessage {
     if (attachmentName != null) 'attachmentName': attachmentName,
     if (attachmentPath != null) 'attachmentPath': attachmentPath,
     if (attachmentKind != null) 'attachmentKind': attachmentKind,
+    if (attachmentUsesMedia) 'attachmentUsesMedia': true,
     if (pagesProcessed != null) 'pagesProcessed': pagesProcessed,
+    if (responseModel != null) 'responseModel': responseModel,
+    if (responseMilliseconds != null)
+      'responseMilliseconds': responseMilliseconds,
+    if (responseTokens != null) 'responseTokens': responseTokens,
   };
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
@@ -148,7 +171,11 @@ class ChatMessage {
     attachmentName: json['attachmentName'] as String?,
     attachmentPath: json['attachmentPath'] as String?,
     attachmentKind: json['attachmentKind'] as String?,
+    attachmentUsesMedia: json['attachmentUsesMedia'] == true,
     pagesProcessed: json['pagesProcessed'] as int?,
+    responseModel: json['responseModel'] as String?,
+    responseMilliseconds: json['responseMilliseconds'] as int?,
+    responseTokens: json['responseTokens'] as int?,
   );
 }
 

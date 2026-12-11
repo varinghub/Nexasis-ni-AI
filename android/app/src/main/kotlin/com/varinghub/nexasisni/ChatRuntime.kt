@@ -107,6 +107,20 @@ object ChatRuntime : GenerationBackend {
                     }
                 }
             }
+            "extractDocumentText" -> {
+                val path = call.argument<String>("path").orEmpty()
+                val format = call.argument<String>("format").orEmpty()
+                extractionWorker.execute {
+                    try {
+                        val text = OfflineDocument(app).read(path, format)
+                        main.post { result.success(text) }
+                    } catch (error: Exception) {
+                        main.post { result.error("DOCUMENT_READ_FAILED", error.message ?: "Could not read this document.", null) }
+                    } catch (_: OutOfMemoryError) {
+                        main.post { result.error("DOCUMENT_MEMORY", "This document is too large to process on the device.", null) }
+                    }
+                }
+            }
             else -> host.get()?.handleUiCall(call, result)
                 ?: result.error("APP_NOT_VISIBLE", "This action requires the app screen to be open.", null)
         }

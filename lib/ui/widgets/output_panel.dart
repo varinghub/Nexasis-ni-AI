@@ -66,6 +66,9 @@ class _OutputPanelState extends State<OutputPanel> {
           role: 'assistant',
           content: controller.answer,
           createdAt: DateTime.now(),
+          responseModel: controller.generationModel,
+          responseMilliseconds: controller.generationSeconds * 1000,
+          responseTokens: controller.generationTokens,
         ),
     ];
     final hasConversation = messages.isNotEmpty;
@@ -323,6 +326,7 @@ class ConversationTranscript extends StatelessWidget {
           exchangeNumber: responseNumbers[index] ?? 1,
           markdown: document.markdown,
           visuals: document.visuals,
+          metadata: message.responseMetadata,
         );
       },
     );
@@ -399,11 +403,13 @@ class _AssistantMessageCard extends StatelessWidget {
     required this.exchangeNumber,
     required this.markdown,
     required this.visuals,
+    this.metadata,
   });
 
   final int exchangeNumber;
   final String markdown;
   final List<VisualSpec> visuals;
+  final String? metadata;
 
   @override
   Widget build(BuildContext context) {
@@ -412,7 +418,6 @@ class _AssistantMessageCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
-        border: Border.all(color: colors.outlineVariant),
         borderRadius: const BorderRadius.only(
           topLeft: Radius.circular(18),
           topRight: Radius.circular(18),
@@ -454,6 +459,15 @@ class _AssistantMessageCard extends StatelessWidget {
               ),
             ],
           ),
+          if (metadata != null && metadata!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                metadata!,
+                style: Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            ),
           MarkdownRenderer(markdown: markdown),
           VisualAnswerRenderer(visuals: visuals),
         ],

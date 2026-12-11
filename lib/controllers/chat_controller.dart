@@ -66,6 +66,8 @@ class ChatController extends ChangeNotifier {
         return;
       }
       generationStage = update['phase'] as String? ?? generationStage;
+      generationModel = update['model'] as String? ?? generationModel;
+      _receivedGenerationTokens |= update['tokens'] is num;
       generationTokens =
           (update['tokens'] as num?)?.toInt() ?? generationTokens;
       final text = update['text'] as String? ?? '';
@@ -99,6 +101,9 @@ class ChatController extends ChangeNotifier {
       await _historyRepository.savePending({
         ..._pendingJournal!,
         'response': answer,
+        'responseModel': generationModel,
+        'responseMilliseconds': _generationClock.elapsedMilliseconds,
+        'responseTokens': _receivedGenerationTokens ? generationTokens : null,
       });
     } catch (error) {
       failure = AssistantFailure(
@@ -113,11 +118,16 @@ class ChatController extends ChangeNotifier {
 
   int generationSeconds = 0;
   int generationTokens = 0;
+  String? generationModel;
+  bool _receivedGenerationTokens = false;
+  final Stopwatch _generationClock = Stopwatch();
   int generationRevision = 0;
   String generationStage = 'prompt';
-  String get pendingQuestion => isBusy ? _lastRequestText : '';
+  String get pendingQuestion =>
+      isBusy && !_retrySavedQuestion ? _lastRequestText : '';
   String get generationStatus => switch (generationStage) {
     'attachment' => 'Reading attachment… · ${generationSeconds}s',
+    'media' => 'Analyzing media… · ${generationSeconds}s',
     'prompt' => 'Reading prompt… · ${generationSeconds}s',
     _ => 'Generating… · $generationTokens tokens · ${generationSeconds}s',
   };
@@ -149,8 +159,10 @@ class ChatController extends ChangeNotifier {
   bool _historyUnavailable = false;
   String _speechPrefix = '';
   String _lastRequestText = '';
+  bool _retrySavedQuestion = false;
   String? _retryText;
   SelectedAttachment? _retryAttachment;
+  bool _retryUsesMedia = false;
   List<Map<String, dynamic>>? _retryMessages;
   bool get canRetry =>
       !isBusy && !modelOperationBusy && _lastRequestText.isNotEmpty;
@@ -246,7 +258,7 @@ class ChatController extends ChangeNotifier {
             question: pending['question'] as String? ?? 'Interrupted request',
             response: partial.isEmpty
                 ? '[Request interrupted before an answer was saved. Please retry.]'
-                : '$partial\n\n[Interrupted response recovered; this answer is incomplete.]',
+                : '$partial\n\nResponse incomplete — tap Retry to continue.',
             selectedAttachment: name == null
                 ? null
                 : SelectedAttachment(
@@ -265,6 +277,11 @@ class ChatController extends ChangeNotifier {
             pagesProcessed: null,
             requestId: id,
             contextContent: pending['contextContent'] as String?,
+            reuseSavedQuestion: pending['reuseSavedQuestion'] == true,
+            attachmentUsesMedia: pending['attachmentUsesMedia'] == true,
+            responseModel: pending['responseModel'] as String?,
+            responseMilliseconds: pending['responseMilliseconds'] as int?,
+            responseTokens: pending['responseTokens'] as int?,
           );
         }
         await _historyRepository.clearPending();
@@ -324,6 +341,10 @@ class ChatController extends ChangeNotifier {
           await _platform.importLocalModel();
         case 'load':
           await _platform.loadLocalModel(name!);
+        case 'pair':
+          await _platform.pairLocalProjector(name!);
+        case 'unpair':
+          await _platform.removeLocalProjector(name!);
         case 'delete':
           await _platform.deleteLocalModel(name!);
         case 'unload':
@@ -510,7 +531,17 @@ class ChatController extends ChangeNotifier {
     bool retrying = false,
   }) async {
     if (isBusy || modelOperationBusy) return;
-    final question = rawInput.trim();
+    final selectedAttachment = retrying ? _retryAttachment : attachment;
+    final input = rawInput.trim();
+    final question = input.isNotEmpty
+        ? input
+        : switch (selectedAttachment?.kind) {
+            AttachmentKind.image => 'Describe the attached image.',
+            AttachmentKind.audio => 'Summarize the attached audio.',
+            AttachmentKind.video => 'Describe the attached video.',
+            null => '',
+            _ => 'Summarize the attached file.',
+          };
     if (question.isEmpty) return;
     if (_historyUnavailable) {
       _setFailure(
@@ -526,12 +557,16 @@ class ChatController extends ChangeNotifier {
     if (wasListening) unawaited(_platform.stopListening());
     draftText = '';
     draftRevision++;
-    final selectedAttachment = retrying ? _retryAttachment : attachment;
     if (!retrying) {
+      _retrySavedQuestion = false;
       _retryText = null;
       _retryMessages = null;
       _retryAttachment = selectedAttachment;
+      _retryUsesMedia = false;
     }
+    final useMedia = retrying && _retryText != null
+        ? _retryUsesMedia
+        : _usesNativeMedia(selectedAttachment?.kind, question);
     _lastRequestText = question;
     failure = null;
     state = AssistantState.thinking;
@@ -540,24 +575,30 @@ class ChatController extends ChangeNotifier {
     answer = '';
     generationSeconds = 0;
     generationTokens = 0;
+    generationModel = null;
+    _receivedGenerationTokens = false;
+    _generationClock
+      ..reset()
+      ..start();
     generationStage = 'prompt';
     _generationTimer?.cancel();
     _generationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      generationSeconds++;
+      generationSeconds = _generationClock.elapsed.inSeconds;
       if (generationSeconds % 2 == 0) unawaited(_checkpoint());
       notifyListeners();
     });
     selectionReason = 'On-device llama.cpp · no network · no RAG';
     notifyListeners();
-    final timer = Stopwatch()..start();
     try {
       _pendingJournal = {
         'requestId': requestId,
         'sessionId': currentSession?.id,
         'question': question,
+        'reuseSavedQuestion': _retrySavedQuestion,
         'attachmentName': selectedAttachment?.name,
         'attachmentPath': selectedAttachment?.path,
         'attachmentKind': selectedAttachment?.kind.name,
+        'attachmentUsesMedia': useMedia,
         'response': '',
       };
       await _platform.beginBackgroundTask(requestId);
@@ -569,7 +610,9 @@ class ChatController extends ChangeNotifier {
         notifyListeners();
       }
       final prepared =
-          (retrying && _retryText != null) || selectedAttachment == null
+          useMedia ||
+              (retrying && _retryText != null) ||
+              selectedAttachment == null
           ? null
           : await _attachmentService.prepare(selectedAttachment);
       if (_activeRequestId != requestId) return;
@@ -589,7 +632,20 @@ class ChatController extends ChangeNotifier {
                 .map((message) => Map<String, dynamic>.from(message))
                 .toList()
           : (_contextMessages()..add({'role': 'user', 'content': requestText}));
+      if (messages.isNotEmpty && messages.first['role'] == 'system') {
+        final base = messages.first['content']?.toString() ?? '';
+        final alreadyHasLanguageRule =
+            base.contains('LANGUAGE RULE:') ||
+            base.contains('LANGUAGE OVERRIDE:');
+        messages[0] = {
+          'role': 'system',
+          'content': alreadyHasLanguageRule
+              ? base
+              : '$base\n\n${AppConfig.languageInstruction(question)}',
+        };
+      }
       _retryText = requestText;
+      _retryUsesMedia = useMedia;
       _retryMessages = messages
           .map((message) => Map<String, dynamic>.from(message))
           .toList();
@@ -597,8 +653,11 @@ class ChatController extends ChangeNotifier {
         messages,
         settings.temperature,
         requestId: requestId,
+        media: useMedia ? selectedAttachment : null,
       );
       if (_activeRequestId != requestId) return;
+      _generationClock.stop();
+      generationSeconds = _generationClock.elapsed.inSeconds;
       if (response.trim().isEmpty) {
         throw PlatformException(
           code: 'EMPTY_RESPONSE',
@@ -612,14 +671,20 @@ class ChatController extends ChangeNotifier {
         pagesProcessed: prepared?.pagesProcessed,
         contextContent: selectedAttachment == null ? null : requestText,
         requestId: requestId,
+        reuseSavedQuestion: _retrySavedQuestion,
+        attachmentUsesMedia: useMedia,
+        responseModel: generationModel,
+        responseMilliseconds: _generationClock.elapsedMilliseconds,
+        responseTokens: _receivedGenerationTokens ? generationTokens : null,
       );
+      _retrySavedQuestion = true;
       _pendingJournal = null;
       await _historyRepository.clearPending();
       attachment = null;
       answer = response;
       responseRevision++;
       state = AssistantState.responding;
-      _recentResponseDurations.add(timer.elapsed);
+      _recentResponseDurations.add(_generationClock.elapsed);
       if (_recentResponseDurations.length > 5) {
         _recentResponseDurations.removeAt(0);
       }
@@ -636,6 +701,7 @@ class ChatController extends ChangeNotifier {
     } finally {
       await _platform.endBackgroundTask(requestId).catchError((Object _) {});
       if (_activeRequestId == requestId) {
+        _generationClock.stop();
         _generationTimer?.cancel();
         _activeRequestId = null;
         notifyListeners();
@@ -644,6 +710,29 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> retryWithAlternative() => retry();
+
+  bool _usesNativeMedia(AttachmentKind? kind, String question) {
+    if (kind == AttachmentKind.audio || kind == AttachmentKind.video) {
+      return true;
+    }
+    if (kind != AttachmentKind.image && kind != AttachmentKind.pdf) {
+      return false;
+    }
+    final vision = localModels.any(
+      (m) => m['loaded'] == true && m['vision'] == true,
+    );
+    final visualRequest = RegExp(
+      r'\b(describe|diagrams?|visual|kaisa|kaisi|dikhta|dikhti|dikh|dikhai)\b|दिख|वर्णन',
+      caseSensitive: false,
+    ).hasMatch(question);
+    final textRequest = RegExp(
+      r'\b(ocr|text|error|errors|transcribe|likha|likhe)\b|लिखा',
+      caseSensitive: false,
+    ).hasMatch(question);
+    if (visualRequest) return true;
+    if (textRequest) return false;
+    return kind == AttachmentKind.image || vision;
+  }
 
   List<Map<String, dynamic>> _contextMessages({
     bool reduced = false,
@@ -678,6 +767,10 @@ class ChatController extends ChangeNotifier {
     var characters = 0;
     final selected = <ChatMessage>[];
     for (final message in messages.reversed) {
+      if (message.role == 'assistant' &&
+          selected.lastOrNull?.role == 'assistant') {
+        continue;
+      }
       if (selected.length >= maxMessages) break;
       if (characters + message.content.length > maxCharacters) {
         break;
@@ -701,6 +794,11 @@ class ChatController extends ChangeNotifier {
     required int? pagesProcessed,
     String? contextContent,
     String? requestId,
+    bool reuseSavedQuestion = false,
+    bool attachmentUsesMedia = false,
+    String? responseModel,
+    int? responseMilliseconds,
+    int? responseTokens,
   }) async {
     final now = DateTime.now();
     final userMessage = ChatMessage(
@@ -712,12 +810,17 @@ class ChatController extends ChangeNotifier {
       attachmentName: selectedAttachment?.name,
       attachmentPath: selectedAttachment?.path,
       attachmentKind: selectedAttachment?.kind.name,
+      attachmentUsesMedia: attachmentUsesMedia,
       pagesProcessed: pagesProcessed,
     );
     final assistantMessage = ChatMessage(
       role: 'assistant',
       content: response,
       createdAt: now,
+      requestId: requestId,
+      responseModel: responseModel,
+      responseMilliseconds: responseMilliseconds,
+      responseTokens: responseTokens,
     );
 
     if (currentSession == null) {
@@ -734,7 +837,7 @@ class ChatController extends ChangeNotifier {
     } else {
       final nextMessages = [
         ...currentSession!.messages,
-        userMessage,
+        if (!reuseSavedQuestion) userMessage,
         assistantMessage,
       ];
       var title = currentSession!.title;
@@ -777,9 +880,11 @@ class ChatController extends ChangeNotifier {
     unawaited(clearInput());
     currentSession = null;
     _lastRequestText = '';
+    _retrySavedQuestion = false;
     _retryText = null;
     _retryMessages = null;
     _retryAttachment = null;
+    _retryUsesMedia = false;
     answer = '';
     failure = null;
     state = AssistantState.idle;
@@ -798,11 +903,14 @@ class ChatController extends ChangeNotifier {
       (message) => message.role == 'user',
     );
     _lastRequestText = lastUser < 0 ? '' : session.messages[lastUser].content;
+    _retrySavedQuestion = lastUser >= 0;
     _retryText = null;
     _retryMessages = null;
     _retryAttachment = null;
+    _retryUsesMedia = false;
     if (lastUser >= 0) {
       final user = session.messages[lastUser];
+      _retryUsesMedia = user.attachmentUsesMedia;
       _retryText =
           user.contextContent ??
           (user.attachmentName == null ? user.content : null);
@@ -955,6 +1063,7 @@ Continue from the latest pending requirement. Preserve confirmed decisions and a
     final requestId = _activeRequestId;
     if (requestId == null) return;
     _activeRequestId = null;
+    _generationClock.stop();
     _generationTimer?.cancel();
     unawaited(_checkpoint());
     unawaited(_platform.cancelLocalGeneration().catchError((Object _) {}));
