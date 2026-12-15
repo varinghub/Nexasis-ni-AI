@@ -37,7 +37,9 @@ jobs:
           s=p.read_text().replace('minSdk = flutter.minSdkVersion','minSdk = 33')
           p.write_text(s)
           p=Path('android/app/src/main/AndroidManifest.xml')
-          p.write_text(p.read_text().replace('android:label="nexasisagent"','android:label="Nexasis AI Agent"'))
+          s=p.read_text().replace('android:label="nexasisagent"','android:label="Nexasis AI Agent"')
+          s=s.replace('<application','<uses-permission android:name="android.permission.INTERNET" />\n    <application android:usesCleartextTraffic="true"',1)
+          p.write_text(s)
           PY
       - name: Analyze and compile
         working-directory: agent
