@@ -20,6 +20,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: "3.50.3"
           cache: true
       - uses: android-actions/setup-android@v3
         with:
@@ -52,7 +53,7 @@ jobs:
         run: |
           bash prepare.sh
           flutter analyze --no-fatal-infos
-          if test -d test && compgen -G 'test/*_test.dart'; then flutter test; fi
+          flutter test
           flutter build apk --debug --target-platform android-arm64
           cd build/app/outputs/flutter-apk
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
@@ -60,7 +61,7 @@ jobs:
           "$tools/aapt" dump badging app-debug.apk > metadata
           grep "package: name='com.varinghub.nexasisagent'" metadata
           grep "sdkVersion:'33'" metadata
-          grep "^native-code: 'arm64-v8a'$" metadata
+          grep -E "^native-code: 'arm64-v8a'[[:space:]]*$" metadata
           unzip -l app-debug.apk | grep lib/arm64-v8a/libnexasisni_jni.so
           sha256sum app-debug.apk | tee app-debug.apk.sha256
       - uses: actions/upload-artifact@v4
@@ -68,3 +69,31 @@ jobs:
           name: nexasis-agent-debug-arm64
           path: agent/build/app/outputs/flutter-apk/app-debug.apk*
           if-no-files-found: error
+  emulator:
+    if: github.ref == 'refs/heads/feature/nexasis-ai-agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.3"
+          cache: true
+      - name: Prepare x86-64 UI and platform channel test
+        working-directory: agent
+        run: |
+          bash prepare.sh
+          sed -i 's/arm64-v8a/x86_64/g' android/app/build.gradle.kts
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          disable-animations: true
+          working-directory: agent
+          script: flutter test integration_test/device_test.dart -d emulator-5554

@@ -264,7 +264,10 @@ class _AgentState extends State<Agent> {
           appBar: AppBar(
             title: const Text('Nexasis'),
             actions: [
-              Flexible(
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(c).width * 0.55,
+                ),
                 child: Text(
                   loaded?['name'] ?? 'No model loaded',
                   overflow: TextOverflow.ellipsis,

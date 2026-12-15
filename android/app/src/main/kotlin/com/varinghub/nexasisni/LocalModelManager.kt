@@ -14,8 +14,8 @@ import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.concurrent.Executors
 
-class LocalModelManager(private val context: Context, private val activityProvider: () -> Activity?, private val onProgress: (Map<String, Any?>) -> Unit) {
- private val worker=Executors.newSingleThreadExecutor()
+class LocalModelManager(private val context: Context, private val activityProvider: () -> Activity?, private val importLimit: Long = Long.MAX_VALUE, private val onProgress: (Map<String, Any?>) -> Unit) {
+
  private val main=Handler(Looper.getMainLooper())
  private val folder get()=File(context.filesDir,"models").apply { mkdirs() }
  private var picker: MethodChannel.Result?=null
@@ -24,8 +24,12 @@ class LocalModelManager(private val context: Context, private val activityProvid
  @Volatile private var loaded: String?=null
  @Volatile private var mediaCapabilities=0
  private var busy=false
- private var destroyed=false
- companion object { const val PICK_MODEL=5101 }
+ @Volatile private var destroyed=false
+ companion object {
+  const val PICK_MODEL=5101
+  // JNI owns one process-wide model. Drain the old host before loading in a new one.
+  private val worker=Executors.newSingleThreadExecutor()
+ }
  private fun projectorFor(model: File): File = File(File(folder,"projectors"),model.name)
  private fun info(f: File)=mapOf(
   "name" to f.name, "sizeBytes" to f.length(), "loaded" to (loaded==f.name),
@@ -167,6 +171,7 @@ class LocalModelManager(private val context: Context, private val activityProvid
   require(forModel!=null || !name.startsWith("mmproj",ignoreCase=true)) {
    "Import the main model first, then use Pair projector on its Model Library card."
   }
+  require(expected<=importLimit) { "Choose a GGUF under 2 GB." }
   require(expected<0 || expected+64L*1024*1024<folder.usableSpace) { "Not enough storage to import model." }
   val tmp=File(folder,"${UUID.randomUUID()}.part")
   try {
@@ -174,7 +179,15 @@ class LocalModelManager(private val context: Context, private val activityProvid
     requireNotNull(input) { "Cannot open selected file." }
     tmp.outputStream().use { out ->
      val buffer=ByteArray(1024*1024); var total=0L
-     while(true) { val n=input.read(buffer); if(n<0) break; require(folder.usableSpace>n+32L*1024*1024) { "Not enough free storage." }; out.write(buffer,0,n); total+=n }
+     while(true) {
+      check(!destroyed) { "Import cancelled." }
+      val n=input.read(buffer)
+      if(n<0) break
+      require(total+n<=importLimit) { "Choose a GGUF under 2 GB." }
+      require(folder.usableSpace>n+32L*1024*1024) { "Not enough free storage." }
+      out.write(buffer,0,n)
+      total+=n
+     }
      require(expected<0 || total==expected) { "Incomplete model copy. Import again." }
     }
    }
@@ -197,5 +210,5 @@ class LocalModelManager(private val context: Context, private val activityProvid
    require(tmp.renameTo(dest)) { "Could not save model." }; return info(dest)
   } finally { tmp.delete() }
  }
- fun close() { destroyed=true; if(loaded!=null) LocalLlamaBridge.nativeCancel(); worker.execute { if(loaded!=null) LocalLlamaBridge.nativeUnload() }; worker.shutdown() }
+ fun close() { destroyed=true; if(loaded!=null) LocalLlamaBridge.nativeCancel(); worker.execute { if(loaded!=null) LocalLlamaBridge.nativeUnload() } }
 }

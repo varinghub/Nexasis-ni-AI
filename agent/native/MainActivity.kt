@@ -23,7 +23,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nexasis/agent")
-        models = LocalModelManager(applicationContext, { this }) {
+        models = LocalModelManager(applicationContext, { this }, importLimit = 1_999_999_999L) {
             if (!closed) channel.invokeMethod("progress", it)
         }
         val prefs = getSharedPreferences("journal", MODE_PRIVATE)
