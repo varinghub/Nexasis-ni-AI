@@ -1,0 +1,51 @@
+name: Nexasis Agent APK
+on:
+  push:
+    branches: ['feature/nexasis-ai-agent']
+    paths: ['agent/**', '.github/workflows/nexasis-agent-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/feature/nexasis-ai-agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Generate Android host
+        working-directory: agent
+        run: |
+          cp lib/main.dart /tmp/nexasis-main.dart
+          cp pubspec.yaml /tmp/nexasis-pubspec.yaml
+          flutter create --platforms=android --org com.varinghub --project-name nexasisagent .
+          cp /tmp/nexasis-main.dart lib/main.dart
+          cp /tmp/nexasis-pubspec.yaml pubspec.yaml
+          cp native/MainActivity.kt android/app/src/main/kotlin/com/varinghub/nexasisagent/MainActivity.kt
+          rm -f test/widget_test.dart
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/build.gradle.kts')
+          s=p.read_text().replace('minSdk = flutter.minSdkVersion','minSdk = 33')
+          p.write_text(s)
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          p.write_text(p.read_text().replace('android:label="nexasisagent"','android:label="Nexasis AI Agent"'))
+          PY
+      - name: Analyze and compile
+        working-directory: agent
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter build apk --debug --target-platform android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexasis-agent-debug-arm64
+          path: agent/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
