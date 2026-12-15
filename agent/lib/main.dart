@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'planner.dart';
+import 'dashboard.dart';
 import 'ollama.dart';
 
 void main() => runApp(const Agent());
@@ -147,6 +148,55 @@ class _AgentState extends State<Agent> {
     }
   }
 
+  Future<void> dashboard() async {
+    final ok = await confirm(
+      'Read battery, thermal status, RAM and storage every 5 seconds while this dashboard is open?',
+    );
+    record('Live diagnostics • ${ok ? "approved" : "cancelled"}');
+    await save();
+    if (!mounted || !ok) return;
+    await showDialog<void>(
+      context: nav.currentState!.overlay!.context,
+      builder: (_) => const Dashboard(),
+    );
+    record('Live diagnostics stopped');
+    await save();
+  }
+
+  Future<void> dispatch(DeviceRequest request) async {
+    var label = request.label;
+    var method = request.method;
+    final args = <String, dynamic>{'value': request.value};
+    if (method == 'launch') {
+      if (!await confirm('Look up “$label” among installed launcher apps?')) {
+        record('App lookup cancelled');
+        await save();
+        return;
+      }
+      record('Approved app lookup: $label');
+      await save();
+      final component = await channel.invokeMethod<String>('launch', {
+        'name': label,
+      });
+      args['component'] = component;
+      label = 'Open $label (${component!.split("/").first})';
+      method = 'openApp';
+    }
+    final ok = await confirm('$label?');
+    record('$label • ${ok ? "approved" : "cancelled"}');
+    await save();
+    if (!ok || !mounted) return;
+    try {
+      status = await channel.invokeMethod<String>(method, args) ?? '';
+      record('$label • $status');
+    } catch (e) {
+      record('$label • failed');
+      rethrow;
+    } finally {
+      await save();
+    }
+  }
+
   Future<void> ask({
     bool plan = false,
     bool attach = false,
@@ -154,7 +204,16 @@ class _AgentState extends State<Agent> {
   }) async {
     final q = input.text.trim();
     if (q.isEmpty) throw StateError('Enter a question or task first.');
+    if (!remote && !attach) {
+      final request = deviceRequest(q);
+      if (request != null) {
+        await dispatch(request);
+        return;
+      }
+    }
     if (plan) {
+      if (RegExp(r'\b(timer|alarm)\b', caseSensitive: false).hasMatch(q))
+        throw const FormatException('Try “alarm 07:30” or “timer 10 minutes”.');
       final steps = diagnosticPlan(q);
       if (steps.isNotEmpty) {
         record('Task: $q');
@@ -341,7 +400,7 @@ class _AgentState extends State<Agent> {
                           children: [
                             FilledButton(
                               onPressed: busy ? null : () => run(() => ask()),
-                              child: const Text('Ask locally'),
+                              child: const Text('Ask or run'),
                             ),
                             OutlinedButton(
                               onPressed: busy
@@ -363,6 +422,12 @@ class _AgentState extends State<Agent> {
                                 child: const Text('Ask Ollama'),
                               ),
                           ],
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.only(top: 12),
+                          child: Text(
+                            'Try “Open YouTube”, “alarm 07:30” or “timer 5 minutes”. For screen analysis, select a screenshot with Analyze file.',
+                          ),
                         ),
                         if (chat.isEmpty)
                           Padding(
@@ -462,6 +527,14 @@ class _AgentState extends State<Agent> {
                                   () =>
                                       execute(diagnosticPlan('phone checkup')),
                                 ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.speed),
+                          title: const Text('Live dashboard'),
+                          subtitle: const Text(
+                            'Updates every 5 seconds while open',
+                          ),
+                          onTap: busy ? null : () => run(dashboard),
                         ),
                         for (final e in actions.entries)
                           ListTile(

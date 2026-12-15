@@ -27,6 +27,16 @@ void main() {
     ]);
     expect(diagnosticPlan("clear storage"), isEmpty);
   });
+  test("clock and launcher intents are bounded", () {
+    expect(deviceRequest("alarm 12 am")!.value, 0);
+    expect(deviceRequest("alarm 7:30 pm")!.value, 1170);
+    expect(deviceRequest("subah 6 baje alarm lagao")!.value, 360);
+    expect(deviceRequest("5 minute ka timer lagao")!.value, 300);
+    expect(deviceRequest("YouTube kholo")!.label, "youtube");
+    expect(deviceRequest("mat kholo"), isNull);
+    expect(() => deviceRequest("timer 24 hours"), throwsFormatException);
+    expect(() => deviceRequest("alarm 23:61"), throwsFormatException);
+  });
   testWidgets('approval applies to one action and denial is audited', (
     tester,
   ) async {

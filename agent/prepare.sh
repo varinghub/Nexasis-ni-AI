@@ -11,4 +11,5 @@ sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 33\n        ndk { abiFilters.c
 echo 'disable-abi-filtering=true' >> android/gradle.properties
 sed -i 's/android:label="nexasisagent"/android:allowBackup="false" android:label="Nexasis AI Agent"/' android/app/src/main/AndroidManifest.xml
 sed -i '/<manifest/a\    <uses-permission android:name="android.permission.INTERNET" />' android/app/src/main/AndroidManifest.xml
+sed -i '/<manifest/a\    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" /><queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>' android/app/src/main/AndroidManifest.xml
 flutter pub get

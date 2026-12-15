@@ -55,3 +55,65 @@ List<String> diagnosticPlan(String request) {
     if (has('storage|disk space')) 'storage',
   ];
 }
+
+typedef DeviceRequest = ({String method, String label, int value});
+
+DeviceRequest? deviceRequest(String input) {
+  final q = input.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  if (RegExp(r"\b(dont|don't|not|mat|nahi|never|cancel|delete)\b").hasMatch(q))
+    return null;
+  final app = RegExp(r'^(?:open |launch )(.+)$|^(.+) (?:kholo|open karo)$')
+      .firstMatch(q);
+  if (app != null) {
+    final name = (app[1] ?? app[2]!).trim();
+    if (name.contains('settings')) return null;
+    return (method: 'launch', label: name, value: 0);
+  }
+  final alarm = RegExp(
+    r'^(?:(?:set (?:an )?)?alarm (?:for |at )?|(?:subah |shaam )?)(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?: baje)?(?: ka)?(?: alarm(?: lagao| set karo)?)?$',
+  ).firstMatch(q);
+  if (alarm != null && q.contains('alarm')) {
+    var hour = int.parse(alarm[1]!);
+    final minute = int.parse(alarm[2] ?? '0');
+    final period =
+        alarm[3] ??
+        (q.startsWith('subah ')
+            ? 'am'
+            : q.startsWith('shaam ')
+            ? 'pm'
+            : null);
+    if (minute > 59 || hour > 23 || (period != null && (hour < 1 || hour > 12)))
+      throw const FormatException(
+        'Use a valid time, e.g. alarm 07:30 or alarm 7 pm.',
+      );
+    if (period != null) hour = hour % 12 + (period == 'pm' ? 12 : 0);
+    return (
+      method: 'alarm',
+      label:
+          'Set next alarm for ${hour.toString().padLeft(2, "0")}:${minute.toString().padLeft(2, "0")}',
+      value: hour * 60 + minute,
+    );
+  }
+  final timer = RegExp(
+    r'^(?:(?:set (?:a )?)?timer (?:for )?)?(\d{1,5})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)(?: ka)?(?: timer(?: lagao| set karo)?)?$',
+  ).firstMatch(q);
+  if (timer != null && q.contains('timer')) {
+    final seconds =
+        int.parse(timer[1]!) *
+        (timer[2]!.startsWith('h')
+            ? 3600
+            : timer[2]!.startsWith('m')
+            ? 60
+            : 1);
+    if (seconds < 1 || seconds >= 86400)
+      throw const FormatException(
+        'Timer must be between 1 second and 24 hours exclusive of 24 hours.',
+      );
+    return (
+      method: 'timer',
+      label: 'Start timer for ${timer[1]} ${timer[2]}',
+      value: seconds,
+    );
+  }
+  return null;
+}

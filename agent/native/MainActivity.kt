@@ -43,6 +43,7 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "launch", "openApp", "alarm", "timer" -> result.success(deviceTool(call))
                     "battery" -> result.success(Diagnostics(this).battery())
                     "ram" -> result.success(Diagnostics(this).memory())
                     "thermal" -> result.success(Diagnostics(this).thermal())
