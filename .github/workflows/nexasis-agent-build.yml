@@ -30,6 +30,7 @@ jobs:
           cp /tmp/nexasis-pubspec.yaml pubspec.yaml
           cp native/MainActivity.kt android/app/src/main/kotlin/com/varinghub/nexasisagent/MainActivity.kt
           rm -f test/widget_test.dart
+          rm -f android/app/src/debug/AndroidManifest.xml android/app/src/profile/AndroidManifest.xml
           printf 'analyzer:\n  errors:\n    deprecated_member_use: info\n' > analysis_options.yaml
           python3 - <<'PY'
           from pathlib import Path
@@ -38,7 +39,6 @@ jobs:
           p.write_text(s)
           p=Path('android/app/src/main/AndroidManifest.xml')
           s=p.read_text().replace('android:label="nexasisagent"','android:label="Nexasis AI Agent"')
-          s=s.replace('<application','<uses-permission android:name="android.permission.INTERNET" />\n    <application android:usesCleartextTraffic="true"',1)
           p.write_text(s)
           PY
       - name: Analyze and compile
