@@ -43,6 +43,9 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "battery" -> result.success(Diagnostics(this).battery())
+                    "ram" -> result.success(Diagnostics(this).memory())
+                    "thermal" -> result.success(Diagnostics(this).thermal())
                     "device" -> result.success("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                     "storage" -> {
                         val disk = StatFs(filesDir.path)

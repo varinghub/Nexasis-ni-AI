@@ -81,7 +81,12 @@ class _AgentState extends State<Agent> {
     try {
       await task();
     } catch (e) {
-      status = e is PlatformException ? e.message ?? e.code : e.toString();
+      status = switch (e) {
+        PlatformException error => error.message ?? error.code,
+        FormatException error => error.message,
+        StateError error => error.message,
+        _ => e.toString(),
+      };
     } finally {
       try {
         models = (await channel.invokeListMethod<Map>('listLocalModels')) ?? [];
@@ -149,6 +154,18 @@ class _AgentState extends State<Agent> {
   }) async {
     final q = input.text.trim();
     if (q.isEmpty) throw StateError('Enter a question or task first.');
+    if (plan) {
+      final steps = diagnosticPlan(q);
+      if (steps.isNotEmpty) {
+        record('Task: $q');
+        await execute(steps);
+        return;
+      }
+      if (loaded == null)
+        throw StateError(
+          'Try “check battery temperature” or choose a tool in Tasks. Other plans need a chat model.',
+        );
+    }
     if (!remote && loaded == null)
       throw StateError('Load a GGUF in Models first.');
     Map<String, String> file = {};
@@ -348,10 +365,12 @@ class _AgentState extends State<Agent> {
                           ],
                         ),
                         if (chat.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 20),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 20),
                             child: Text(
-                              'Import and load a trusted chat GGUF in Models. For screenshots, images, video, audio or PDF, pair a matching projector. Text and Office files use excerpts.',
+                              loaded == null
+                                  ? 'Try “check battery temperature” with Plan task. Device checks work offline without a model. For chat, load a trusted GGUF in Models.'
+                                  : 'Try “phone checkup” with Plan task. For screenshots, images, video, audio or PDF, pair a matching projector.',
                             ),
                           ),
                         if (draft.isNotEmpty) SelectableText(draft),
@@ -427,6 +446,23 @@ class _AgentState extends State<Agent> {
                           ),
                       ],
                       if (tab == 2) ...[
+                        Text(
+                          'Device checks',
+                          style: Theme.of(c).textTheme.headlineSmall,
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.monitor_heart_outlined),
+                          title: const Text('Phone checkup'),
+                          subtitle: const Text(
+                            'Battery, thermal status, RAM and storage • approve each step',
+                          ),
+                          onTap: busy
+                              ? null
+                              : () => run(
+                                  () =>
+                                      execute(diagnosticPlan('phone checkup')),
+                                ),
+                        ),
                         for (final e in actions.entries)
                           ListTile(
                             leading: const Icon(Icons.lock_outline),

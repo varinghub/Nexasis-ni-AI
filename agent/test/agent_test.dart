@@ -13,6 +13,20 @@ void main() {
     }
   });
 
+  test("offline diagnostics support English and Hinglish", () {
+    expect(diagnosticPlan("check battery temperature of my mobile"), [
+      "battery",
+    ]);
+    expect(diagnosticPlan("phone kitna garam hai"), ["thermal"]);
+    expect(diagnosticPlan("RAM aur storage check karo"), ["ram", "storage"]);
+    expect(diagnosticPlan("phone checkup"), [
+      "battery",
+      "thermal",
+      "ram",
+      "storage",
+    ]);
+    expect(diagnosticPlan("clear storage"), isEmpty);
+  });
   testWidgets('approval applies to one action and denial is audited', (
     tester,
   ) async {

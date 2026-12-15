@@ -1,3 +1,4 @@
+import "package:flutter/widgets.dart";
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -18,7 +19,19 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
     }
 
-    await press('Tasks');
+    await tester.enterText(
+      find.byType(EditableText),
+      "check battery temperature of my mobile",
+    );
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await press("Plan task");
+    await press("Allow once");
+    await tester.pumpAndSettle();
+    expect(
+      await channel.invokeMethod<String>("read"),
+      contains("Battery temperature:"),
+    );
     await press(actions['device']!);
     await press('Cancel');
     await tester.pumpAndSettle();
