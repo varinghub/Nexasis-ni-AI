@@ -10,7 +10,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/feature/nexasis-ai-agent'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -20,35 +20,43 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Generate Android host
-        working-directory: agent
+          cache: true
+      - uses: actions/cache@v4
+        id: native
+        with:
+          path: agent/android/app/src/main/jniLibs/arm64-v8a
+          key: agent-arm64-r27-static-${{ hashFiles('android/app/src/main/cpp/**', 'third_party/llama-v0.7.0/**') }}
+      - name: Compile llama and multimodal bridge
+        if: steps.native.outputs.cache-hit != 'true'
         run: |
-          cp lib/main.dart /tmp/nexasis-main.dart
-          cp pubspec.yaml /tmp/nexasis-pubspec.yaml
-          flutter create --platforms=android --org com.varinghub --project-name nexasisagent .
-          cp /tmp/nexasis-main.dart lib/main.dart
-          cp /tmp/nexasis-pubspec.yaml pubspec.yaml
-          cp native/MainActivity.kt android/app/src/main/kotlin/com/varinghub/nexasisagent/MainActivity.kt
-          rm -f test/widget_test.dart
-          rm -f android/app/src/debug/AndroidManifest.xml android/app/src/profile/AndroidManifest.xml
-          printf 'analyzer:\n  errors:\n    deprecated_member_use: info\n' > analysis_options.yaml
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('android/app/build.gradle.kts')
-          s=p.read_text().replace('minSdk = flutter.minSdkVersion','minSdk = 33')
-          p.write_text(s)
-          p=Path('android/app/src/main/AndroidManifest.xml')
-          s=p.read_text().replace('android:label="nexasisagent"','android:label="Nexasis AI Agent"')
-          p.write_text(s)
-          PY
+          sdkmanager "ndk;27.0.12077973"
+          ndk="$ANDROID_HOME/ndk/27.0.12077973"
+          cmake -G Ninja -S android/app/src/main/cpp -B /tmp/native \
+            -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-33 \
+            -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/native --target nexasisni_jni -j 2
+          dest=agent/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$dest"
+          "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -o "$dest/libnexasisni_jni.so" /tmp/native/libnexasisni_jni.so
       - name: Analyze and compile
         working-directory: agent
         run: |
-          flutter pub get
+          bash prepare.sh
           flutter analyze --no-fatal-infos
+          if test -d test && compgen -G 'test/*_test.dart'; then flutter test; fi
           flutter build apk --debug --target-platform android-arm64
+          cd build/app/outputs/flutter-apk
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/apksigner" verify app-debug.apk
+          "$tools/aapt" dump badging app-debug.apk > metadata
+          grep "package: name='com.varinghub.nexasisagent'" metadata
+          grep "sdkVersion:'33'" metadata
+          grep "^native-code: 'arm64-v8a'$" metadata
+          unzip -l app-debug.apk | grep lib/arm64-v8a/libnexasisni_jni.so
+          sha256sum app-debug.apk | tee app-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: nexasis-agent-debug-arm64
-          path: agent/build/app/outputs/flutter-apk/app-debug.apk
+          path: agent/build/app/outputs/flutter-apk/app-debug.apk*
           if-no-files-found: error
