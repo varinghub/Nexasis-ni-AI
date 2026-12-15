@@ -22,7 +22,9 @@ jobs:
           channel: stable
           cache: true
       - uses: android-actions/setup-android@v3
-      - uses: actions/cache@v4
+        with:
+          packages: platform-tools
+      - uses: actions/cache/restore@v4
         id: native
         with:
           path: agent/android/app/src/main/jniLibs/arm64-v8a
@@ -40,6 +42,11 @@ jobs:
           dest=agent/android/app/src/main/jniLibs/arm64-v8a
           mkdir -p "$dest"
           "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -o "$dest/libnexasisni_jni.so" /tmp/native/libnexasisni_jni.so
+      - uses: actions/cache/save@v4
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          path: agent/android/app/src/main/jniLibs/arm64-v8a
+          key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Analyze and compile
         working-directory: agent
         run: |

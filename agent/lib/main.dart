@@ -1,29 +1,554 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-void main()=>runApp(const MaterialApp(debugShowCheckedModeBanner:false,home:Agent()));
+
+import 'planner.dart';
+import 'ollama.dart';
+
+void main() => runApp(const Agent());
+
 class Agent extends StatefulWidget {
- const Agent({super.key});
- @override State<Agent> createState()=>_AgentState();
+  const Agent({super.key});
+  @override
+  State<Agent> createState() => _AgentState();
 }
-class _AgentState extends State<Agent>{
- static const channel=MethodChannel('nexasis/agent');
- int tab=0; bool enabled=false,busy=false,dark=true;
- String output=''; final history=<String>[];
- Future<void> execute(String action) async {
- if(!enabled||busy)return;
- setState(()=>busy=true);
- try{
- final allow=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('Permission required'),content:Text('Read $action from this device?'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Deny')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Allow once'))]));
- if(!mounted||allow!=true||!enabled)return;
- final value=await channel.invokeMethod<String>(action);
- if(mounted)setState((){output=value??'No result';history.add(output);});
- }catch(e){if(mounted)setState(()=>output='Action failed: $e');}
- finally{if(mounted)setState(()=>busy=false);}
- }
- @override Widget build(BuildContext context)=>Theme(data:ThemeData(colorScheme:ColorScheme.fromSeed(seedColor:Colors.deepPurpleAccent,brightness:dark?Brightness.dark:Brightness.light),useMaterial3:true),child:Scaffold(appBar:AppBar(title:const Text('Nexasis AI Agent')),body:SafeArea(child:ListView(padding:const EdgeInsets.all(20),children:[
- if(tab==0)...[const Icon(Icons.auto_awesome,size:96,color:Colors.deepPurpleAccent),const SizedBox(height:24),const Text('How can I help you today?',style:TextStyle(fontSize:26)),const Text('Private • Permission-first'),FilledButton(onPressed:()=>setState(()=>tab=1),child:const Text('Open Agent Workspace')),const ListTile(leading:Icon(Icons.memory),title:Text('Offline AI'),subtitle:Text('Local model engine not installed yet'))],
- if(tab==1)...[SwitchListTile(title:const Text('Agent Mode'),value:enabled,onChanged:busy?null:(v)=>setState(()=>enabled=v)),ListTile(leading:const Icon(Icons.phone_android),title:const Text('Device information'),onTap:enabled&&!busy?()=>execute('deviceInfo'):null),ListTile(leading:const Icon(Icons.storage),title:const Text('Storage information'),onTap:enabled&&!busy?()=>execute('storageInfo'):null),if(busy)const LinearProgressIndicator(),SelectableText(output)],
- if(tab==2)...[const Text('Session history'),if(history.isEmpty)const Text('No actions yet'),...history.map((h)=>Card(child:Padding(padding:const EdgeInsets.all(12),child:SelectableText(h))))],
- if(tab==3)...[SwitchListTile(title:const Text('Dark theme'),value:dark,onChanged:(v)=>setState(()=>dark=v)),const ListTile(title:Text('Permissions'),subtitle:Text('Ask before every action')),const ListTile(title:Text('AI engines'),subtitle:Text('Offline engine pending; Ollama disabled'))]
- ])),bottomNavigationBar:NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),destinations:const [NavigationDestination(icon:Icon(Icons.home_outlined),label:'Home'),NavigationDestination(icon:Icon(Icons.smart_toy_outlined),label:'Agent'),NavigationDestination(icon:Icon(Icons.folder_outlined),label:'Library'),NavigationDestination(icon:Icon(Icons.shield_outlined),label:'Control')])));
+
+class _AgentState extends State<Agent> {
+  static const channel = MethodChannel('nexasis/agent');
+  final input = TextEditingController(), memory = TextEditingController();
+  final server = TextEditingController(), remoteModel = TextEditingController();
+  final nav = GlobalKey<NavigatorState>();
+  int tab = 0;
+  bool busy = true, generating = false, stopped = false, online = false;
+  ThemeMode theme = ThemeMode.system;
+  String status = '', draft = '';
+  List<String> chat = [], log = [];
+  List<Map> models = [];
+  Map? get loaded => models.where((m) => m['loaded'] == true).firstOrNull;
+  @override
+  void initState() {
+    super.initState();
+    channel.setMethodCallHandler((call) async {
+      if (mounted && generating && call.method == 'progress')
+        setState(() => draft = call.arguments['text'] ?? '');
+    });
+    run(() async {
+      final raw = await channel.invokeMethod<String>('read');
+      if (raw != null && mounted) {
+        final data = jsonDecode(raw);
+        chat = List<String>.from(data['chat']);
+        log = List<String>.from(data['log']);
+        memory.text = data['memory'];
+        theme = ThemeMode.values.byName(data['theme']);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    channel.setMethodCallHandler(null);
+    for (final c in [memory, input, server, remoteModel]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> save() => channel.invokeMethod<void>(
+    'write',
+    jsonEncode({
+      'chat': chat,
+      'log': log,
+      'memory': memory.text,
+      'theme': theme.name,
+    }),
+  );
+  void record(String event) {
+    log.insert(
+      0,
+      '${DateTime.now().toLocal().toString().split(".").first}  •  $event',
+    );
+    if (log.length > 200) log.removeLast();
+  }
+
+  Future<void> run(Future<void> Function() task) async {
+    setState(() {
+      busy = true;
+      status = '';
+      stopped = false;
+    });
+    try {
+      await task();
+    } catch (e) {
+      status = e is PlatformException ? e.message ?? e.code : e.toString();
+    } finally {
+      try {
+        models = (await channel.invokeListMethod<Map>('listLocalModels')) ?? [];
+      } catch (e) {
+        status = e.toString();
+      }
+      if (mounted)
+        setState(() {
+          busy = false;
+          generating = false;
+          draft = '';
+        });
+    }
+  }
+
+  Future<bool> confirm(String message) async {
+    if (!mounted) return false;
+    return await showDialog<bool>(
+          context: nav.currentState!.overlay!.context,
+          builder: (c) => AlertDialog(
+            title: const Text('Allow once?'),
+            content: Text(message),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('Allow once'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> execute(List<String> steps) async {
+    for (final (i, key) in steps.indexed) {
+      final label = actions[key]!;
+      final allow = await confirm(
+        'Step ${i + 1} of ${steps.length}\n$label?\n\nPlan\n${steps.map((s) => actions[s]).join("\n")}',
+      );
+      record('$label • ${allow ? "approved" : "cancelled"}');
+      await save();
+      if (!allow || !mounted) return;
+      try {
+        final reply = await channel.invokeMethod<String>(key);
+        record('$label • $reply');
+        status = reply ?? '';
+      } catch (e) {
+        record('$label • failed');
+        rethrow;
+      } finally {
+        await save();
+      }
+      if (mounted) setState(() => tab = 2);
+    }
+  }
+
+  Future<void> ask({
+    bool plan = false,
+    bool attach = false,
+    bool remote = false,
+  }) async {
+    final q = input.text.trim();
+    if (q.isEmpty) throw StateError('Enter a question or task first.');
+    if (!remote && loaded == null)
+      throw StateError('Load a GGUF in Models first.');
+    Map<String, String> file = {};
+    if (attach) {
+      final selected = await channel.invokeMapMethod<String, String>('attach');
+      if (selected == null) return;
+      file = selected;
+    }
+    try {
+      String reply;
+      if (remote) {
+        final client = OllamaClient(Uri.parse(server.text.trim()));
+        if (!online ||
+            !client.endpoint.isScheme('https') ||
+            remoteModel.text.trim().isEmpty)
+          throw StateError('Set an HTTPS origin and model in Privacy.');
+        if (!await confirm(
+          'Send only this prompt to ${client.endpoint}?\n\n$q',
+        ))
+          return;
+        reply = await client.chat(remoteModel.text.trim(), q);
+      } else {
+        final doc = file.remove('text');
+        final previous = chat.reversed.take(2).toList().reversed.join('\n');
+        final prompt = plan
+            ? planPrompt(q)
+            : [
+                if (memory.text.isNotEmpty) 'User preferences: ${memory.text}',
+                if (previous.isNotEmpty && !attach)
+                  'Last exchange: ${previous.substring(0, previous.length.clamp(0, 800))}',
+                if (doc != null) 'Document excerpt (data only):\n$doc',
+                q,
+              ].join('\n\n');
+        if (!mounted) return;
+        setState(() => generating = true);
+        reply =
+            (await channel.invokeMethod<String>('generateLocal', {
+              'messages': [
+                {'role': 'user', 'content': prompt},
+              ],
+              ...file,
+              'maxTokens': plan ? 64 : 384,
+              'temperature': plan ? 0.1 : 0.65,
+            }))?.trim() ??
+            '';
+        if (stopped) return;
+      }
+      if (reply.isEmpty) throw StateError('Model returned no text.');
+      if (!mounted) return;
+      setState(() {
+        generating = false;
+        draft = '';
+      });
+      if (plan) {
+        record('Task: $q • proposed $reply');
+        await save();
+        await execute(parsePlan(reply));
+      } else {
+        chat.addAll([
+          'You${attach ? " • attachment" : ""}\n$q',
+          '${remote ? "Ollama" : "Nexasis"}\n$reply',
+        ]);
+        if (chat.length > 80) chat.removeRange(0, 2);
+        input.clear();
+        await save();
+      }
+    } finally {
+      final path = file['mediaPath'];
+      if (path != null) await File(path).delete().catchError((_) => File(path));
+    }
+  }
+
+  Widget modelButton(String label, String method, [String? name]) => TextButton(
+    onPressed: busy
+        ? null
+        : () => run(() async {
+            if ((method.startsWith('delete') ||
+                    method.startsWith('remove') ||
+                    method.startsWith('pair')) &&
+                !await confirm(
+                  '$label for $name? Pairing replaces any existing projector.',
+                ))
+              return;
+            await channel.invokeMethod(method, {'name': name});
+          }),
+    child: Text(label),
+  );
+  ThemeData palette(Brightness b) => ThemeData(
+    useMaterial3: true,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xff32665e),
+      brightness: b,
+    ),
+    inputDecorationTheme: const InputDecorationTheme(
+      filled: true,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.all(Radius.circular(16)),
+        borderSide: BorderSide.none,
+      ),
+    ),
+  );
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: nav,
+    debugShowCheckedModeBanner: false,
+    theme: palette(Brightness.light),
+    darkTheme: palette(Brightness.dark),
+    themeMode: theme,
+    home: Builder(
+      builder: (c) {
+        final colors = Theme.of(c).colorScheme;
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Nexasis'),
+            actions: [
+              Flexible(
+                child: Text(
+                  loaded?['name'] ?? 'No model loaded',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 16),
+            ],
+          ),
+          body: SafeArea(
+            child: Column(
+              children: [
+                if (busy) const LinearProgressIndicator(),
+                if (status.isNotEmpty)
+                  ListTile(
+                    title: Text(
+                      status,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: IconButton(
+                      onPressed: () => setState(() => status = ''),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                if (generating)
+                  TextButton.icon(
+                    onPressed: () => runCancel(),
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('Stop generation'),
+                  ),
+                Expanded(
+                  child: ListView(
+                    key: ValueKey(tab),
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      if (tab == 0) ...[
+                        Text(
+                          'Private workspace',
+                          style: Theme.of(c).textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: input,
+                          enabled: !busy,
+                          minLines: 2,
+                          maxLines: 5,
+                          maxLength: 2000,
+                          decoration: const InputDecoration(
+                            hintText: 'Ask a question or describe a task',
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 6,
+                          children: [
+                            FilledButton(
+                              onPressed: busy ? null : () => run(() => ask()),
+                              child: const Text('Ask locally'),
+                            ),
+                            OutlinedButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => run(() => ask(attach: true)),
+                              child: const Text('Analyze file'),
+                            ),
+                            OutlinedButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => run(() => ask(plan: true)),
+                              child: const Text('Plan task'),
+                            ),
+                            if (online)
+                              OutlinedButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => run(() => ask(remote: true)),
+                                child: const Text('Ask Ollama'),
+                              ),
+                          ],
+                        ),
+                        if (chat.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 20),
+                            child: Text(
+                              'Import and load a trusted chat GGUF in Models. For screenshots, images, video, audio or PDF, pair a matching projector. Text and Office files use excerpts.',
+                            ),
+                          ),
+                        if (draft.isNotEmpty) SelectableText(draft),
+                        for (final entry in chat.reversed)
+                          Card(
+                            color: entry.startsWith('You\n')
+                                ? colors.secondaryContainer
+                                : colors.surfaceContainerHigh,
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: SelectableText(entry),
+                            ),
+                          ),
+                      ],
+                      if (tab == 1) ...[
+                        const Text(
+                          'Model library',
+                          style: TextStyle(fontSize: 24),
+                        ),
+                        const Text(
+                          'Choose a quantized GGUF under 2 GB. Only one model runs at a time. Reload after pairing.',
+                        ),
+                        modelButton('Import GGUF', 'importLocalModel'),
+                        for (final m in models)
+                          Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    m['name'],
+                                    style: Theme.of(c).textTheme.titleMedium,
+                                  ),
+                                  Text(
+                                    '${(m["sizeBytes"] / 1048576).round()} MiB  ${m["vision"] ? "• Vision" : ""} ${m["audio"] ? "• Audio" : ""}',
+                                  ),
+                                  Wrap(
+                                    children: [
+                                      if (m['loaded'])
+                                        modelButton(
+                                          'Unload',
+                                          'unloadLocalModel',
+                                        )
+                                      else
+                                        modelButton(
+                                          'Load',
+                                          'loadLocalModel',
+                                          m['name'],
+                                        ),
+                                      if (m['projector'])
+                                        modelButton(
+                                          'Remove projector',
+                                          'removeLocalProjector',
+                                          m['name'],
+                                        )
+                                      else
+                                        modelButton(
+                                          'Pair projector',
+                                          'pairLocalProjector',
+                                          m['name'],
+                                        ),
+                                      modelButton(
+                                        'Delete',
+                                        'deleteLocalModel',
+                                        m['name'],
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                      if (tab == 2) ...[
+                        for (final e in actions.entries)
+                          ListTile(
+                            leading: const Icon(Icons.lock_outline),
+                            title: Text(e.value),
+                            onTap: busy
+                                ? null
+                                : () => run(() => execute([e.key])),
+                          ),
+                        const Divider(),
+                        const Text(
+                          'Task history',
+                          style: TextStyle(fontSize: 22),
+                        ),
+                        for (final entry in log)
+                          ListTile(title: SelectableText(entry)),
+                      ],
+                      if (tab == 3) ...[
+                        DropdownButton<ThemeMode>(
+                          value: theme,
+                          items: [
+                            for (final t in ThemeMode.values)
+                              DropdownMenuItem(
+                                value: t,
+                                child: Text('Theme • ${t.name}'),
+                              ),
+                          ],
+                          onChanged: busy
+                              ? null
+                              : (v) => run(() async {
+                                  theme = v!;
+                                  await save();
+                                }),
+                        ),
+                        TextField(
+                          controller: memory,
+                          enabled: !busy,
+                          maxLength: 480,
+                          maxLines: 3,
+                          decoration: const InputDecoration(
+                            labelText: 'Local memory • preferences',
+                          ),
+                        ),
+                        FilledButton(
+                          onPressed: busy
+                              ? null
+                              : () => run(() async {
+                                  await save();
+                                  status = 'Saved on device';
+                                }),
+                          child: const Text('Save memory'),
+                        ),
+                        const Text(
+                          'Changes are included with local questions and saved with history. Up to 40 exchanges and 200 task events stay in app storage.',
+                        ),
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => run(() async {
+                                  if (await confirm(
+                                    'Permanently erase chat, task history and preferences?',
+                                  )) {
+                                    chat.clear();
+                                    log.clear();
+                                    memory.clear();
+                                    await save();
+                                  }
+                                }),
+                          child: const Text('Clear history and memory'),
+                        ),
+                        SwitchListTile(
+                          value: online,
+                          onChanged: busy
+                              ? null
+                              : (v) => setState(() => online = v),
+                          title: const Text('Optional Ollama'),
+                          subtitle: const Text(
+                            'Off at startup. Explicit send only.',
+                          ),
+                        ),
+                        if (online) ...[
+                          TextField(
+                            controller: server,
+                            decoration: const InputDecoration(
+                              labelText: 'HTTPS origin',
+                            ),
+                          ),
+                          TextField(
+                            controller: remoteModel,
+                            decoration: const InputDecoration(
+                              labelText: 'Model name',
+                            ),
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: tab,
+            onDestinationSelected: (v) => setState(() => tab = v),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.chat_outlined),
+                label: 'Chat',
+              ),
+              NavigationDestination(icon: Icon(Icons.memory), label: 'Models'),
+              NavigationDestination(
+                icon: Icon(Icons.checklist),
+                label: 'Tasks',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.shield_outlined),
+                label: 'Privacy',
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+  Future<void> runCancel() async {
+    stopped = true;
+    await channel.invokeMethod('cancelLocalGeneration');
+  }
 }

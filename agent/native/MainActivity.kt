@@ -1,21 +1,130 @@
 package com.varinghub.nexasisagent
+
+import android.app.Activity
+import android.content.Intent
 import android.os.Build
 import android.os.StatFs
-import android.os.Environment
+import android.provider.OpenableColumns
+import android.provider.Settings
+import com.varinghub.nexasisni.LocalModelManager
+import com.varinghub.nexasisni.OfflineDocument
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
+
 class MainActivity : FlutterActivity() {
- override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-  super.configureFlutterEngine(flutterEngine)
-  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nexasis/agent").setMethodCallHandler { call, result ->
-   try {
-    when(call.method) {
-     "deviceInfo" -> result.success("${Build.MANUFACTURER} ${Build.MODEL}\nAndroid ${Build.VERSION.RELEASE}\nAPI ${Build.VERSION.SDK_INT}")
-     "storageInfo" -> { val s=StatFs(Environment.getDataDirectory().path); result.success("Data partition total: ${s.totalBytes / 1073741824.0} GiB\nAvailable: ${s.availableBytes / 1073741824.0} GiB") }
-     else -> result.notImplemented()
+    private lateinit var models: LocalModelManager
+    private var pending: MethodChannel.Result? = null
+    private val io = Executors.newSingleThreadExecutor()
+    private var closed = false
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nexasis/agent")
+        models = LocalModelManager(applicationContext, { this }) {
+            if (!closed) channel.invokeMethod("progress", it)
+        }
+        val prefs = getSharedPreferences("journal", MODE_PRIVATE)
+        channel.setMethodCallHandler { call, result ->
+            try {
+                if (!models.handle(call, result)) when (call.method) {
+                    "read" -> result.success(prefs.getString("state", null))
+                    "write" -> {
+                        val state = call.arguments as String
+                        io.execute {
+                            val saved = prefs.edit().putString("state", state).commit()
+                            runOnUiThread {
+                                if (!closed) {
+                                    if (saved) result.success(null)
+                                    else result.error("SAVE", "Cannot save history", null)
+                                }
+                            }
+                        }
+                    }
+                    "device" -> result.success("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                    "storage" -> {
+                        val disk = StatFs(filesDir.path)
+                        result.success("%.1f GiB available of %.1f GiB".format(disk.availableBytes / 1073741824.0, disk.totalBytes / 1073741824.0))
+                    }
+                    "wifi", "bluetooth" -> {
+                        startActivity(Intent(if (call.method == "wifi") Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_BLUETOOTH_SETTINGS))
+                        result.success("Opened settings. Any changes are yours to make or reverse.")
+                    }
+                    "attach" -> {
+                        check(pending == null)
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                        }, 5102)
+                        pending = result
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) { result.error("DEVICE", e.message, null) }
+        }
     }
-   } catch(e: Exception) { result.error("DEVICE_ERROR",e.message,null) }
-  }
- }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        when (requestCode) {
+            LocalModelManager.PICK_MODEL -> models.picked(resultCode, data)
+            5102 -> {
+                val result = pending ?: return
+                pending = null
+                val uri = data?.data
+                if (resultCode != Activity.RESULT_OK || uri == null) return result.success(null)
+                io.execute {
+                    try {
+                        val mime = contentResolver.getType(uri).orEmpty().substringBefore('/')
+                        val ext = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0)?.substringAfterLast('.')?.lowercase() else null
+                        }.orEmpty()
+                        val kind = if (mime in listOf("image","video","audio")) mime else ext
+                        require(kind in listOf("image","audio","video","txt","md","csv","pdf","docx","pptx","xlsx","ods","odp","odt")) { "Unsupported file type" }
+                        val dir = File(cacheDir, "attachments").apply { mkdirs() }
+                        val file = File.createTempFile("input", ".bin", dir)
+                        val value = try {
+                            requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                                file.outputStream().use { output ->
+                                    val buffer = ByteArray(65536)
+                                    var total = 0L
+                                    while (true) {
+                                        val n = input.read(buffer)
+                                        if (n < 0) break
+                                        total += n
+                                        require(total <= 25L*1024*1024) { "File exceeds 25 MiB" }
+                                        output.write(buffer, 0, n)
+                                    }
+                                    require(total > 0)
+                                }
+                            }
+                            if (kind in listOf("image","video","audio","pdf")) {
+                                mapOf("mediaPath" to file.path, "mediaKind" to kind)
+                            } else {
+                                val text = if (kind in listOf("txt","md","csv")) file.bufferedReader().use {
+                                    val chars = CharArray(3000)
+                                    String(chars, 0, it.read(chars).coerceAtLeast(0))
+                                } else OfflineDocument(applicationContext).read(file.path, kind)
+                                file.delete()
+                                mapOf("text" to text.take(3000))
+                            }
+                        } catch (e: Exception) { file.delete(); throw e }
+                        runOnUiThread { if (!closed) result.success(value) else file.delete() }
+                    } catch (e: Exception) {
+                        runOnUiThread { if (!closed) result.error("FILE", e.message, null) }
+                    }
+                }
+            }
+            else -> super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        closed = true
+        models.close()
+        io.shutdown()
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
 }

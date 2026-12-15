@@ -1,6 +1,6 @@
 name: nexasis_agent
 description: Permission-first Android agent
-version: 0.1.0+1
+version: 0.2.0+2
 environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
@@ -8,3 +8,6 @@ dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

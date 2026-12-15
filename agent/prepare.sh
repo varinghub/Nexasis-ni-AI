@@ -10,4 +10,5 @@ printf 'analyzer:\n  errors:\n    deprecated_member_use: info\n' > analysis_opti
 sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 33\n        ndk { abiFilters.clear(); abiFilters += "arm64-v8a" }/' android/app/build.gradle.kts
 echo 'disable-abi-filtering=true' >> android/gradle.properties
 sed -i 's/android:label="nexasisagent"/android:allowBackup="false" android:label="Nexasis AI Agent"/' android/app/src/main/AndroidManifest.xml
+sed -i '/<manifest/a\    <uses-permission android:name="android.permission.INTERNET" />' android/app/src/main/AndroidManifest.xml
 flutter pub get
