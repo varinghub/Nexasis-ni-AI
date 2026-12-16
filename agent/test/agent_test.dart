@@ -81,4 +81,24 @@ void main() {
     await press('Cancel');
     expect(calls.where((m) => m == 'device'), hasLength(1));
   });
+  testWidgets('saved tuning reaches model restore', (tester) async {
+    const channel = MethodChannel('nexasis/agent');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    Map? config;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'read')
+        return '{"threads":[[]],"current":0,"theme":"system","log":[],"memory":"","context":1024,"threadsCount":2}';
+      if (call.method == 'restoreLocalModel') config = call.arguments as Map;
+      if (call.method == 'listLocalModels') return [];
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const Agent());
+    await tester.pumpAndSettle();
+    expect(config?['context'], 1024);
+    expect(config?['threads'], 2);
+    await tester.tap(find.text('Models'));
+    await tester.pumpAndSettle();
+    expect(find.text('Inference settings'), findsOneWidget);
+  });
 }

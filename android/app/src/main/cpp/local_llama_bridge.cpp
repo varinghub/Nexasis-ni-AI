@@ -38,7 +38,7 @@ static void progress(JNIEnv *e,jobject callback,const std::string &text,int toke
 }
 static llama_context * make_context(int threads, int size) {
  auto cp=llama_context_default_params();
- cp.n_ctx=size; cp.n_batch=128; cp.n_ubatch=128;
+ cp.n_ctx=size; cp.n_batch=size<=1024?64:128; cp.n_ubatch=cp.n_batch;
  cp.n_threads=threads; cp.n_threads_batch=threads;
  cp.abort_callback=[](void*) { return cancelled.load(); };
  return llama_init_from_model(model,cp);
@@ -122,14 +122,23 @@ extern "C" JNIEXPORT void JNICALL Java_com_varinghub_nexasisni_LocalLlamaBridge_
 extern "C" JNIEXPORT jboolean JNICALL Java_com_varinghub_nexasisni_LocalLlamaBridge_nativeIsCancelled(JNIEnv*,jobject) { return cancelled.load(); }
 extern "C" JNIEXPORT void JNICALL Java_com_varinghub_nexasisni_LocalLlamaBridge_nativeResetCancel(JNIEnv*,jobject) { cancelled=false; }
 extern "C" JNIEXPORT void JNICALL Java_com_varinghub_nexasisni_LocalLlamaBridge_nativeUnload(JNIEnv*,jobject) { std::lock_guard<std::mutex> g(mutex); unload(); }
-extern "C" JNIEXPORT void JNICALL Java_com_varinghub_nexasisni_LocalLlamaBridge_nativeLoadModel(JNIEnv *e,jobject,jstring path,jint threads) {
+static std::atomic<int> load_percent{0};
+extern "C" JNIEXPORT jint JNICALL Java_com_varinghub_nexasisni_LocalLlamaBridge_nativeLoadPercent(JNIEnv*,jobject) {
+ return load_percent.load();
+}
+extern "C" JNIEXPORT void JNICALL Java_com_varinghub_nexasisni_LocalLlamaBridge_nativeLoadModel(JNIEnv *e,jobject,jstring path,jint threads,jint context) {
  std::lock_guard<std::mutex> g(mutex);
  try {
-  unload(); llama_backend_init(); cancelled=false;
+  unload(); llama_backend_init(); load_percent=0;
   auto mp=llama_model_default_params(); mp.n_gpu_layers=0; mp.load_mode=LLAMA_LOAD_MODE_MMAP;
+  mp.progress_callback=[](float fraction, void*) {
+   load_percent=std::clamp(int(fraction*100),0,100);
+   return !cancelled.load();
+  };
   model=llama_model_load_from_file(utf8(e,path).c_str(),mp);
+  if(cancelled) throw std::runtime_error("Model loading cancelled.");
   if(!model) throw std::runtime_error("Invalid or unsupported GGUF, or insufficient memory to load model.");
-  ctx=make_context(threads,2048);
+  ctx=make_context(threads,std::clamp(int(context),1024,4096));
   if(!ctx) throw std::runtime_error("Low memory: cannot allocate model context. Close other apps and reload the model.");
   chat_templates=common_chat_templates_init(model, "");
   if(!chat_templates) throw std::runtime_error("Model chat template could not be initialized.");
@@ -208,11 +217,13 @@ static jbyteArray generate(JNIEnv *e,jobjectArray roles,jobjectArray contents,ji
    tokens.insert(tokens.end(),next.begin(),next.begin()+written); first=false;
   }
   count=tokens.size();
-  if(count<=0 || count+limit>(int)llama_n_ctx(ctx)) throw std::runtime_error("Context too long. Clear AI context or shorten your question.");
+  limit=std::min(int(limit),int(llama_n_ctx(ctx))-count);
+  if(count<=0 || limit<1) throw std::runtime_error("Context too long. Clear AI context or shorten your question.");
 
-  for(int i=0;i<count;i+=128) {
+  const int batch_size=int(llama_n_batch(ctx));
+  for(int i=0;i<count;i+=batch_size) {
    if(cancelled) throw std::runtime_error("Generation cancelled.");
-   const int length=std::min(128,count-i);
+   const int length=std::min(batch_size,count-i);
    std::vector<llama_pos> positions(length);
    for(int j=0;j<length;++j) positions[j]=i+j;
    auto batch=llama_batch_get_one(tokens.data()+i,length); batch.pos=positions.data();

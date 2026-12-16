@@ -23,6 +23,57 @@ class _AgentState extends State<Agent> {
   final nav = GlobalKey<NavigatorState>();
   int tab = 0;
   bool busy = true, generating = false, stopped = false, online = false;
+  int contextSize = 0, cpuThreads = 0, outputLimit = 384;
+  double temperature = 0.65;
+  bool restore = true, loading = false;
+  int? percent;
+  Map<String, int> get tuning => {
+    'threads': cpuThreads,
+    'context': contextSize,
+  };
+
+  Future<void> loadModel(String method, [String? name]) async {
+    setState(() {
+      loading = true;
+      percent = null;
+      status = method == 'restoreLocalModel'
+          ? 'Restoring last model…'
+          : 'Loading GGUF…';
+    });
+    try {
+      await channel.invokeMethod(method, {'name': name, ...tuning});
+      status = '';
+    } finally {
+      loading = false;
+      percent = null;
+    }
+  }
+
+  Widget choice(
+    String title,
+    int selected,
+    List<int> options,
+    void Function(int) change,
+  ) => ListTile(
+    title: Text(title),
+    trailing: DropdownButton<int>(
+      value: selected,
+      items: [
+        for (final option in options)
+          DropdownMenuItem(
+            value: option,
+            child: Text(option == 0 ? 'Auto' : '$option'),
+          ),
+      ],
+      onChanged: busy
+          ? null
+          : (v) => run(() async {
+              change(v!);
+              await save();
+            }),
+    ),
+  );
+
   ThemeMode theme = ThemeMode.system;
   String status = '', draft = '';
   List<List<String>> threads = [[]];
@@ -135,6 +186,16 @@ class _AgentState extends State<Agent> {
   void initState() {
     super.initState();
     channel.setMethodCallHandler((call) async {
+      if (mounted && loading && call.method == 'progress') {
+        setState(() {
+          percent = call.arguments['percent'];
+          status = percent == null
+              ? 'Loading projector…'
+              : percent == 100
+              ? 'Preparing context…'
+              : 'Loading GGUF • $percent%';
+        });
+      }
       if (mounted && generating && call.method == 'progress')
         setState(() => draft = call.arguments['text'] ?? '');
     });
@@ -151,12 +212,13 @@ class _AgentState extends State<Agent> {
         log = List<String>.from(data['log']);
         memory.text = data['memory'];
         theme = ThemeMode.values.byName(data['theme']);
+        contextSize = data['context'] ?? 0;
+        cpuThreads = data['threadsCount'] ?? 0;
+        outputLimit = data['outputLimit'] ?? 384;
+        temperature = (data['temperature'] as num?)?.toDouble() ?? 0.65;
+        restore = data['restore'] ?? true;
       }
-      if (mounted) {
-        setState(() => status = 'Restoring last model…');
-        await channel.invokeMethod('restoreLocalModel');
-        status = '';
-      }
+      if (mounted && restore) await loadModel('restoreLocalModel');
     });
   }
 
@@ -178,6 +240,11 @@ class _AgentState extends State<Agent> {
       'log': log,
       'memory': memory.text,
       'theme': theme.name,
+      'threadsCount': cpuThreads,
+      'context': contextSize,
+      'outputLimit': outputLimit,
+      'temperature': temperature,
+      'restore': restore,
     }),
   );
   void record(String event) {
@@ -400,8 +467,8 @@ class _AgentState extends State<Agent> {
                 {'role': 'user', 'content': prompt},
               ],
               ...file,
-              'maxTokens': plan ? 64 : 384,
-              'temperature': plan ? 0.1 : 0.65,
+              'maxTokens': plan ? 64 : outputLimit,
+              'temperature': plan ? 0.1 : temperature,
             }))?.trim() ??
             '';
         if (stopped) return;
@@ -440,6 +507,7 @@ class _AgentState extends State<Agent> {
                   '$label for $name? Pairing replaces any existing projector.',
                 ))
               return;
+            if (method == 'loadLocalModel') return loadModel(method, name);
             await channel.invokeMethod(method, {'name': name});
           }),
     child: Text(label),
@@ -526,7 +594,16 @@ class _AgentState extends State<Agent> {
           body: SafeArea(
             child: Column(
               children: [
-                if (busy) const LinearProgressIndicator(),
+                if (busy)
+                  LinearProgressIndicator(
+                    value: percent == null ? null : percent! / 100,
+                  ),
+                if (loading)
+                  TextButton(
+                    onPressed: () =>
+                        channel.invokeMethod('cancelLocalGeneration'),
+                    child: const Text('Cancel load'),
+                  ),
                 if (status.isNotEmpty)
                   ListTile(
                     title: Text(
@@ -673,6 +750,62 @@ class _AgentState extends State<Agent> {
                           const Text(
                             'Import a GGUF up to 4 GiB. Large models may exceed available RAM. Only one model runs at a time. Reload after pairing.',
                           ),
+                          ExpansionTile(
+                            leading: const Icon(Icons.tune),
+                            title: const Text('Inference settings'),
+                            subtitle: Text(
+                              'Context ${contextSize == 0 ? "Auto" : contextSize} • CPU ${cpuThreads == 0 ? "Auto" : cpuThreads}',
+                            ),
+                            children: [
+                              const Text(
+                                'Context and threads apply on next load. Auto uses 1024 tokens and up to 2 threads for large models or low RAM. Media uses 4096 tokens.',
+                              ),
+                              choice('Text context', contextSize, [
+                                0,
+                                1024,
+                                2048,
+                                4096,
+                              ], (v) => contextSize = v),
+                              choice('CPU threads', cpuThreads, [
+                                0,
+                                1,
+                                2,
+                                3,
+                                4,
+                              ], (v) => cpuThreads = v),
+                              choice('Max reply tokens', outputLimit, [
+                                128,
+                                256,
+                                384,
+                                512,
+                              ], (v) => outputLimit = v),
+                              ListTile(
+                                title: Text(
+                                  'Temperature • ${temperature.toStringAsFixed(2)}',
+                                ),
+                                subtitle: Slider(
+                                  value: temperature,
+                                  divisions: 20,
+                                  onChanged: busy
+                                      ? null
+                                      : (v) => setState(() => temperature = v),
+                                  onChangeEnd: (_) => run(save),
+                                ),
+                              ),
+                              SwitchListTile(
+                                title: const Text(
+                                  'Restore last model on startup',
+                                ),
+                                value: restore,
+                                onChanged: busy
+                                    ? null
+                                    : (v) => run(() async {
+                                        restore = v;
+                                        await save();
+                                      }),
+                              ),
+                            ],
+                          ),
                           modelButton('Import GGUF', 'importLocalModel'),
                           for (final m in models)
                             Card(
@@ -688,8 +821,18 @@ class _AgentState extends State<Agent> {
                                     Text(
                                       '${(m["sizeBytes"] / 1048576).round()} MiB  ${m["vision"] ? "• Vision" : ""} ${m["audio"] ? "• Audio" : ""}',
                                     ),
+                                    if (m['loaded'])
+                                      Text(
+                                        'Active • ${m["context"]} tokens • ${m["threads"]} CPU threads',
+                                      ),
                                     Wrap(
                                       children: [
+                                        if (m['loaded'])
+                                          modelButton(
+                                            'Reload',
+                                            'loadLocalModel',
+                                            m['name'],
+                                          ),
                                         if (m['loaded'])
                                           modelButton(
                                             'Unload',

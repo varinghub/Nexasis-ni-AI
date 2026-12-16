@@ -23,6 +23,9 @@ class LocalModelManager(private val context: Context, private val activityProvid
  private val preferences=context.getSharedPreferences("local_model_state", Activity.MODE_PRIVATE)
  @Volatile private var loaded: String?=null
  @Volatile private var mediaCapabilities=0
+ @Volatile private var loading=false
+ @Volatile private var activeThreads=0
+ @Volatile private var activeContext=0
  private var busy=false
  @Volatile private var destroyed=false
  companion object {
@@ -33,6 +36,7 @@ class LocalModelManager(private val context: Context, private val activityProvid
  private fun projectorFor(model: File): File = File(File(folder,"projectors"),model.name)
  private fun info(f: File)=mapOf(
   "name" to f.name, "sizeBytes" to f.length(), "loaded" to (loaded==f.name),
+  "threads" to activeThreads, "context" to activeContext,
   "projector" to projectorFor(f).isFile,
   "vision" to (loaded==f.name && mediaCapabilities and 1 != 0),
   "audio" to (loaded==f.name && mediaCapabilities and 2 != 0),
@@ -85,13 +89,37 @@ class LocalModelManager(private val context: Context, private val activityProvid
     }
     preferences.edit().putBoolean("restore_in_progress",true).commit()
     try {
-     val threads=Runtime.getRuntime().availableProcessors().coerceIn(1,4)
-     LocalLlamaBridge.nativeLoadModel(f.absolutePath,threads)
      val projector=projectorFor(f)
+     val compact=f.length()>=2L*1024*1024*1024 || memory.availMem<2500L*1024*1024
+     val requested=call.argument<Int>("threads") ?: 0
+     val threads=(if(requested==0) (if(compact) 2 else 4) else requested)
+         .coerceIn(1,Runtime.getRuntime().availableProcessors().coerceIn(1,4))
+     val size=when(val selected=call.argument<Int>("context") ?: 0) {
+      1024,2048,4096 -> selected
+      else -> if(compact) 1024 else 2048
+     }
+     activeThreads=threads
+     activeContext=if(projector.isFile) 4096 else size
+     LocalLlamaBridge.nativeResetCancel()
+     loading=true
+     val monitor=object: Runnable {
+      override fun run() {
+       if(!loading || destroyed) return
+       onProgress(mapOf("phase" to "loading","percent" to LocalLlamaBridge.nativeLoadPercent()))
+       main.postDelayed(this,200)
+      }
+     }
+     main.postDelayed(monitor,100)
+     try {
+      LocalLlamaBridge.nativeLoadModel(f.absolutePath,threads,if(projector.isFile) 1024 else size)
+     } finally { main.removeCallbacks(monitor) }
+     check(!LocalLlamaBridge.nativeIsCancelled()) { "Model loading cancelled." }
      if(projector.isFile) {
+      main.post { if(!destroyed && loading) onProgress(mapOf("phase" to "projector")) }
       mediaCapabilities=LocalLlamaBridge.nativeLoadProjector(projector.absolutePath,threads)
       require(mediaCapabilities!=0) { "The paired projector does not support image or audio input." }
      }
+     check(!LocalLlamaBridge.nativeIsCancelled()) { "Model loading cancelled." }
      loaded=f.name
      preferences.edit().putString("last_model",f.name).putBoolean("restore_in_progress",false).commit()
      info(f)
@@ -99,7 +127,7 @@ class LocalModelManager(private val context: Context, private val activityProvid
      unload()
      preferences.edit().putBoolean("restore_in_progress",false).remove("last_model").commit()
      throw error
-    }
+    } finally { loading=false }
    }
    "generateLocal" -> {
     if(busy) { result.error("BUSY","Generation is still finishing.",null); return true }
@@ -142,7 +170,7 @@ class LocalModelManager(private val context: Context, private val activityProvid
      String(bytes,Charsets.UTF_8)
     }
    }
-   "cancelLocalGeneration" -> { if(loaded!=null) LocalLlamaBridge.nativeCancel(); result.success(null) }
+   "cancelLocalGeneration" -> { if(loading || loaded!=null) LocalLlamaBridge.nativeCancel(); result.success(null) }
    "unloadLocalModel" -> job(result) { preferences.edit().remove("last_model").commit(); unload(); null }
    "deleteLocalModel" -> job(result) {
     val f=resolve(call.argument<String>("name").orEmpty())
@@ -210,5 +238,5 @@ class LocalModelManager(private val context: Context, private val activityProvid
    require(tmp.renameTo(dest)) { "Could not save model." }; return info(dest)
   } finally { tmp.delete() }
  }
- fun close() { destroyed=true; if(loaded!=null) LocalLlamaBridge.nativeCancel(); worker.execute { if(loaded!=null) LocalLlamaBridge.nativeUnload() } }
+ fun close() { destroyed=true; if(loading || loaded!=null) LocalLlamaBridge.nativeCancel(); worker.execute { if(loaded!=null) LocalLlamaBridge.nativeUnload() } }
 }
