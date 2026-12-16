@@ -55,6 +55,10 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(const Agent());
     await tester.pumpAndSettle();
+    expect(calls, contains('restoreLocalModel'));
+    expect(find.byTooltip('Voice input'), findsOneWidget);
+    expect(find.byTooltip('Attach file'), findsOneWidget);
+    expect(find.text('Send'), findsOneWidget);
     expect(find.text('Ask Ollama'), findsNothing);
     Future<void> press(String label) async {
       await tester.tap(find.text(label).first);

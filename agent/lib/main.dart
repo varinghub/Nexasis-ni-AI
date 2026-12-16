@@ -28,6 +28,45 @@ class _AgentState extends State<Agent> {
   List<String> chat = [], log = [];
   List<Map> models = [];
   Map? get loaded => models.where((m) => m['loaded'] == true).firstOrNull;
+  bool listening = false;
+  Map<String, String>? attachment;
+
+  Future<void> removeAttachment() async {
+    final path = attachment?['mediaPath'];
+    attachment = null;
+    if (path != null) await File(path).delete().catchError((_) => File(path));
+  }
+
+  Future<void> pick() async {
+    final selected = await channel.invokeMapMethod<String, String>('attach');
+    if (selected == null) return;
+    await removeAttachment();
+    attachment = selected;
+    if (!mounted) await removeAttachment();
+  }
+
+  Future<void> dictate() async {
+    setState(() => listening = true);
+    try {
+      final words = await channel.invokeMethod<String>('dictate');
+      if (!mounted || words == null) return;
+      final message = [
+        input.text.trim(),
+        words,
+      ].where((v) => v.isNotEmpty).join(' ');
+      if (message.characters.length > 2000)
+        throw StateError(
+          'Voice input exceeds 2000 characters. Shorten your draft first.',
+        );
+      input.value = TextEditingValue(
+        text: message,
+        selection: TextSelection.collapsed(offset: message.length),
+      );
+    } finally {
+      if (mounted) setState(() => listening = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -44,11 +83,17 @@ class _AgentState extends State<Agent> {
         memory.text = data['memory'];
         theme = ThemeMode.values.byName(data['theme']);
       }
+      if (mounted) {
+        setState(() => status = 'Restoring last model…');
+        await channel.invokeMethod('restoreLocalModel');
+        status = '';
+      }
     });
   }
 
   @override
   void dispose() {
+    removeAttachment();
     channel.setMethodCallHandler(null);
     for (final c in [memory, input, server, remoteModel]) {
       c.dispose();
@@ -197,12 +242,11 @@ class _AgentState extends State<Agent> {
     }
   }
 
-  Future<void> ask({
-    bool plan = false,
-    bool attach = false,
-    bool remote = false,
-  }) async {
-    final q = input.text.trim();
+  Future<void> ask({bool plan = false, bool remote = false}) async {
+    final attach = attachment != null;
+    final q = attach && input.text.trim().isEmpty
+        ? 'Describe and summarize this attachment.'
+        : input.text.trim();
     if (q.isEmpty) throw StateError('Enter a question or task first.');
     if (!remote && !attach) {
       final request = deviceRequest(q);
@@ -227,13 +271,8 @@ class _AgentState extends State<Agent> {
     }
     if (!remote && loaded == null)
       throw StateError('Load a GGUF in Models first.');
-    Map<String, String> file = {};
-    if (attach) {
-      final selected = await channel.invokeMapMethod<String, String>('attach');
-      if (selected == null) return;
-      file = selected;
-    }
-    try {
+    final file = <String, String>{...?attachment}..remove('name');
+    {
       String reply;
       if (remote) {
         final client = OllamaClient(Uri.parse(server.text.trim()));
@@ -289,11 +328,9 @@ class _AgentState extends State<Agent> {
         ]);
         if (chat.length > 80) chat.removeRange(0, 2);
         input.clear();
+        await removeAttachment();
         await save();
       }
-    } finally {
-      final path = file['mediaPath'];
-      if (path != null) await File(path).delete().catchError((_) => File(path));
     }
   }
 
@@ -395,38 +432,72 @@ class _AgentState extends State<Agent> {
                             hintText: 'Ask a question or describe a task',
                           ),
                         ),
-                        Wrap(
-                          spacing: 6,
+                        if (attachment != null)
+                          InputChip(
+                            avatar: const Icon(
+                              Icons.insert_drive_file_outlined,
+                            ),
+                            label: Text(
+                              attachment!['name'] ?? 'Attachment',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onDeleted: busy
+                                ? null
+                                : () => run(removeAttachment),
+                          ),
+                        Row(
                           children: [
-                            FilledButton(
+                            IconButton(
+                              tooltip: 'Attach file',
+                              icon: const Icon(Icons.attach_file),
+                              onPressed: busy ? null : () => run(pick),
+                            ),
+                            IconButton(
+                              tooltip: listening
+                                  ? 'Cancel voice input'
+                                  : 'Voice input',
+                              icon: Icon(
+                                listening ? Icons.stop_circle : Icons.mic_none,
+                              ),
+                              onPressed: listening
+                                  ? () => channel.invokeMethod('stopVoice')
+                                  : busy
+                                  ? null
+                                  : () => run(dictate),
+                            ),
+                            const Spacer(),
+                            FilledButton.icon(
+                              icon: const Icon(Icons.send),
+                              label: const Text('Send'),
                               onPressed: busy ? null : () => run(() => ask()),
-                              child: const Text('Ask or run'),
                             ),
-                            OutlinedButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => run(() => ask(attach: true)),
-                              child: const Text('Analyze file'),
-                            ),
-                            OutlinedButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => run(() => ask(plan: true)),
-                              child: const Text('Plan task'),
-                            ),
-                            if (online)
+                          ],
+                        ),
+                        if (listening)
+                          const Text('Voice input • Tap stop to cancel'),
+                        if (attachment == null)
+                          Wrap(
+                            spacing: 6,
+                            children: [
                               OutlinedButton(
                                 onPressed: busy
                                     ? null
-                                    : () => run(() => ask(remote: true)),
-                                child: const Text('Ask Ollama'),
+                                    : () => run(() => ask(plan: true)),
+                                child: const Text('Plan task'),
                               ),
-                          ],
-                        ),
+                              if (online)
+                                OutlinedButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () => run(() => ask(remote: true)),
+                                  child: const Text('Ask Ollama'),
+                                ),
+                            ],
+                          ),
                         const Padding(
                           padding: EdgeInsets.only(top: 12),
                           child: Text(
-                            'Try “Open YouTube”, “alarm 07:30” or “timer 5 minutes”. For screen analysis, select a screenshot with Analyze file.',
+                            'Try “Open YouTube”, “alarm 07:30” or “timer 5 minutes”. For screen analysis, tap the paperclip and select a screenshot.',
                           ),
                         ),
                         if (chat.isEmpty)
