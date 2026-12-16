@@ -21,16 +21,22 @@ void main() {
 
     await tester.enterText(
       find.byType(EditableText),
-      "check battery temperature of my mobile",
+      "uptime aur battery temperature batao",
     );
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
     await press("Send");
     await press("Allow once");
+    await tester.pump(const Duration(milliseconds: 600));
+    await press("Allow once");
     await tester.pumpAndSettle();
     expect(
       await channel.invokeMethod<String>("read"),
       contains("Battery temperature:"),
+    );
+    expect(
+      await channel.invokeMethod<String>("read"),
+      contains("Time since boot:"),
     );
     await press('Tasks');
     await press(actions['device']!);

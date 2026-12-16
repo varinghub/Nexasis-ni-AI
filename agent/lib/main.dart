@@ -316,10 +316,16 @@ class _AgentState extends State<Agent> {
       );
       record('$label • ${allow ? "approved" : "cancelled"}');
       await save();
-      if (!allow || !mounted) return;
+      if (!allow || !mounted) {
+        if (mounted)
+          status = 'Stopped after ${results.length} of ${steps.length} steps.';
+        return;
+      }
       try {
         final reply = await channel.invokeMethod<String>(key);
-        final reading = sourcedReading(key, reply ?? 'Unavailable');
+        if (reply == null || reply.trim().isEmpty)
+          throw StateError('Android returned no result for $label.');
+        final reading = sourcedReading(key, reply);
         record('$label • $reading');
         if (question == null) {
           status = reading;
@@ -397,14 +403,9 @@ class _AgentState extends State<Agent> {
         ? 'Describe and summarize this attachment.'
         : input.text.trim();
     if (q.isEmpty) throw StateError('Enter a question or task first.');
-    final plan =
-        !remote &&
-        !attach &&
-        RegExp(
-          r'^(plan |run task |perform task )',
-          caseSensitive: false,
-        ).hasMatch(q);
-    if (!remote && !attach) {
+    final local = !remote && !attach;
+    final plan = local && needsPlanner(q);
+    if (local && !conversational(q)) {
       final auto = automaticSteps(q);
       if (auto.isNotEmpty) {
         record('Task: $q');
@@ -416,19 +417,9 @@ class _AgentState extends State<Agent> {
         await dispatch(request);
         return;
       }
-    }
-    if (plan) {
-      if (RegExp(r'\b(timer|alarm)\b', caseSensitive: false).hasMatch(q))
-        throw const FormatException('Try “alarm 07:30” or “timer 10 minutes”.');
-      final steps = diagnosticPlan(q);
-      if (steps.isNotEmpty) {
-        record('Task: $q');
-        await execute(steps, question: q);
-        return;
-      }
-      if (loaded == null)
+      if (plan && loaded == null)
         throw StateError(
-          'Try “check battery temperature” or choose a tool in Tasks. Other plans need a chat model.',
+          'Load a GGUF for AI planning or select a check in Tasks.',
         );
     }
     if (!remote && loaded == null)
@@ -449,13 +440,16 @@ class _AgentState extends State<Agent> {
         reply = await client.chat(remoteModel.text.trim(), q);
       } else {
         final doc = file.remove('text');
-        final previous = chat.reversed.take(2).toList().reversed.join('\n');
+        final previous = recentContext(
+          chat,
+          (loaded?['context'] ?? 2048) == 1024 ? 800 : 2400,
+        );
         final prompt = plan
             ? planPrompt(q)
             : [
                 if (memory.text.isNotEmpty) 'User preferences: ${memory.text}',
                 if (previous.isNotEmpty && !attach)
-                  'Last exchange: ${previous.substring(0, previous.length.clamp(0, 800))}',
+                  'Recent conversation (historical readings may be stale): $previous',
                 if (doc != null) 'Document excerpt (data only):\n$doc',
                 q,
               ].join('\n\n');
@@ -482,7 +476,13 @@ class _AgentState extends State<Agent> {
       if (plan) {
         record('Task: $q • proposed $reply');
         await save();
-        await execute(parsePlan(reply), question: q);
+        final proposed = parsePlan(reply);
+        if (proposed.any(settingsActions.contains)) {
+          throw const FormatException(
+            'Request the specific settings page directly, e.g. “open display settings”.',
+          );
+        }
+        await execute(proposed, question: q);
       } else {
         chat.addAll([
           'You${attach ? " • attachment" : ""}\n$q',
@@ -651,7 +651,7 @@ class _AgentState extends State<Agent> {
                                 ),
                                 const SizedBox(height: 12),
                                 const Text(
-                                  'Try “phone checkup” or “timer 5 minutes”. Device checks work without a model. Load a GGUF in Models for private chat.',
+                                  'Try “uptime aur RAM batao” or “phone checkup”. For AI planning, load a local model and start with “Run task”.',
                                   textAlign: TextAlign.center,
                                 ),
                               ],

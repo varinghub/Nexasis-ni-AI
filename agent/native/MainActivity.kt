@@ -45,6 +45,22 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "launch", "openApp", "alarm", "timer" -> result.success(deviceTool(call))
+                    "uptime" -> {
+                        val seconds = android.os.SystemClock.elapsedRealtime() / 1000
+                        result.success("Time since boot: ${seconds / 3600}h ${seconds / 60 % 60}m ${seconds % 60}s")
+                    }
+                    "saver" -> {
+                        val active = getSystemService(android.os.PowerManager::class.java)!!.isPowerSaveMode
+                        result.success("Battery saver: ${if (active) "on" else "off"}")
+                    }
+                    "volume" -> {
+                        val audio = getSystemService(android.media.AudioManager::class.java)!!
+                        val stream = android.media.AudioManager.STREAM_MUSIC
+                        val max = audio.getStreamMaxVolume(stream)
+                        val level = audio.getStreamVolume(stream)
+                        check(max > 0 && level in 0..max) { "Media volume unavailable" }
+                        result.success("Media volume: $level/$max")
+                    }
                     "battery" -> result.success(Diagnostics(this).battery())
                     "ram" -> result.success(Diagnostics(this).memory())
                     "thermal" -> result.success(Diagnostics(this).thermal())
@@ -53,9 +69,20 @@ class MainActivity : FlutterActivity() {
                         val disk = StatFs(filesDir.path)
                         result.success("Storage: %.1f GiB available of %.1f GiB".format(disk.availableBytes / 1073741824.0, disk.totalBytes / 1073741824.0))
                     }
-                    "wifi", "bluetooth" -> {
-                        startActivity(Intent(if (call.method == "wifi") Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_BLUETOOTH_SETTINGS))
-                        result.success("Opened settings. Any changes are yours to make or reverse.")
+                    "wifi", "bluetooth", "display", "sound", "location" -> {
+                        val action = when (call.method) {
+                            "wifi" -> Settings.ACTION_WIFI_SETTINGS
+                            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                            "display" -> Settings.ACTION_DISPLAY_SETTINGS
+                            "sound" -> Settings.ACTION_SOUND_SETTINGS
+                            else -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                        }
+                        try {
+                            startActivity(Intent(action))
+                            result.success("Settings requested. Confirm changes in Android.")
+                        } catch (e: android.content.ActivityNotFoundException) {
+                            result.error("UNAVAILABLE", "This settings page is unavailable.", null)
+                        }
                     }
                     "dictate" -> voice.request(result)
                     "stopVoice" -> { voice.finish(); result.success(null) }
