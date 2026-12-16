@@ -80,7 +80,7 @@ class LocalModelManager(private val context: Context, private val activityProvid
     val f=resolve(name); require(f.isFile) { "Model file missing. Import it again." }
     unload()
     val memory=ActivityManager.MemoryInfo(); (context.getSystemService(Activity.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
-    require(!memory.lowMemory && memory.availMem > 512L*1024*1024) {
+    require(!memory.lowMemory && memory.availMem > maxOf(512L*1024*1024, (f.length()+projectorFor(f).length())/3)) {
      "Android reports low available memory (${memory.availMem / (1024*1024)} MB). Close other apps before loading a model."
     }
     preferences.edit().putBoolean("restore_in_progress",true).commit()
@@ -171,7 +171,7 @@ class LocalModelManager(private val context: Context, private val activityProvid
   require(forModel!=null || !name.startsWith("mmproj",ignoreCase=true)) {
    "Import the main model first, then use Pair projector on its Model Library card."
   }
-  require(expected<=importLimit) { "Choose a GGUF under 2 GB." }
+  require(expected<=importLimit) { "Choose a GGUF up to 4 GiB." }
   require(expected<0 || expected+64L*1024*1024<folder.usableSpace) { "Not enough storage to import model." }
   val tmp=File(folder,"${UUID.randomUUID()}.part")
   try {
@@ -183,7 +183,7 @@ class LocalModelManager(private val context: Context, private val activityProvid
       check(!destroyed) { "Import cancelled." }
       val n=input.read(buffer)
       if(n<0) break
-      require(total+n<=importLimit) { "Choose a GGUF under 2 GB." }
+      require(total+n<=importLimit) { "Choose a GGUF up to 4 GiB." }
       require(folder.usableSpace>n+32L*1024*1024) { "Not enough free storage." }
       out.write(buffer,0,n)
       total+=n

@@ -25,7 +25,71 @@ class _AgentState extends State<Agent> {
   bool busy = true, generating = false, stopped = false, online = false;
   ThemeMode theme = ThemeMode.system;
   String status = '', draft = '';
-  List<String> chat = [], log = [];
+  List<List<String>> threads = [[]];
+  int current = 0;
+  List<String> get chat => threads[current];
+  List<String> log = [];
+  String titleOf(List<String> entries) => entries.isEmpty
+      ? 'New chat'
+      : entries.first.split('\n').skip(1).join(' ');
+  Future<void> switchChat(int index) async {
+    if (index == current) return;
+    if ((input.text.isNotEmpty || attachment != null) &&
+        !await confirm('Discard this unsent draft and switch chats?'))
+      return;
+    await removeAttachment();
+    if (!mounted) return;
+    input.clear();
+    if (index < 0) {
+      if (chat.isNotEmpty) {
+        threads.insert(0, []);
+        current = 0;
+      }
+    } else {
+      current = index;
+    }
+    tab = 0;
+    await save();
+  }
+
+  Future<void> history() async {
+    final selected = await showModalBottomSheet<int>(
+      context: nav.currentState!.overlay!.context,
+      showDragHandle: true,
+      builder: (ctx) => ListView.builder(
+        itemCount: threads.length,
+        itemBuilder: (_, i) => ListTile(
+          selected: i == current,
+          leading: const Icon(Icons.chat_bubble_outline),
+          title: Text(
+            titleOf(threads[i]),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text('${threads[i].length ~/ 2} exchanges'),
+          onTap: () => Navigator.pop(ctx, i),
+          trailing: IconButton(
+            tooltip: 'Delete conversation',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => Navigator.pop(ctx, -i - 1),
+          ),
+        ),
+      ),
+    );
+    if (selected == null) return;
+    if (selected >= 0) return switchChat(selected);
+    if (!await confirm('Permanently delete this conversation?')) return;
+    final i = -selected - 1;
+    if (current == i) {
+      input.clear();
+      await removeAttachment();
+    }
+    threads.removeAt(i);
+    if (threads.isEmpty) threads.add([]);
+    if (current > i || current >= threads.length) current--;
+    await save();
+  }
+
   List<Map> models = [];
   Map? get loaded => models.where((m) => m['loaded'] == true).firstOrNull;
   bool listening = false;
@@ -78,7 +142,12 @@ class _AgentState extends State<Agent> {
       final raw = await channel.invokeMethod<String>('read');
       if (raw != null && mounted) {
         final data = jsonDecode(raw);
-        chat = List<String>.from(data['chat']);
+        threads = data['threads'] == null
+            ? [List<String>.from(data['chat'])]
+            : (data['threads'] as List)
+                  .map((e) => List<String>.from(e))
+                  .toList();
+        current = data['current'] ?? 0;
         log = List<String>.from(data['log']);
         memory.text = data['memory'];
         theme = ThemeMode.values.byName(data['theme']);
@@ -104,7 +173,8 @@ class _AgentState extends State<Agent> {
   Future<void> save() => channel.invokeMethod<void>(
     'write',
     jsonEncode({
-      'chat': chat,
+      'threads': threads,
+      'current': current,
       'log': log,
       'memory': memory.text,
       'theme': theme.name,
@@ -170,7 +240,8 @@ class _AgentState extends State<Agent> {
         false;
   }
 
-  Future<void> execute(List<String> steps) async {
+  Future<void> execute(List<String> steps, {String? question}) async {
+    final results = <String>[];
     for (final (i, key) in steps.indexed) {
       final label = actions[key]!;
       final allow = await confirm(
@@ -181,15 +252,26 @@ class _AgentState extends State<Agent> {
       if (!allow || !mounted) return;
       try {
         final reply = await channel.invokeMethod<String>(key);
-        record('$label • $reply');
-        status = reply ?? '';
+        final reading = sourcedReading(key, reply ?? 'Unavailable');
+        record('$label • $reading');
+        if (question == null) {
+          status = reading;
+        } else {
+          if (results.isEmpty) {
+            chat.addAll(['You\n$question', '']);
+            input.clear();
+            if (chat.length > 80) chat.removeRange(0, 2);
+          }
+          results.add(reading);
+          chat.last = 'Nexasis\n${results.join("\n\n")}';
+        }
       } catch (e) {
         record('$label • failed');
         rethrow;
       } finally {
         await save();
       }
-      if (mounted) setState(() => tab = 2);
+      if (mounted && question == null) setState(() => tab = 2);
     }
   }
 
@@ -242,13 +324,26 @@ class _AgentState extends State<Agent> {
     }
   }
 
-  Future<void> ask({bool plan = false, bool remote = false}) async {
+  Future<void> ask({bool remote = false}) async {
     final attach = attachment != null;
     final q = attach && input.text.trim().isEmpty
         ? 'Describe and summarize this attachment.'
         : input.text.trim();
     if (q.isEmpty) throw StateError('Enter a question or task first.');
+    final plan =
+        !remote &&
+        !attach &&
+        RegExp(
+          r'^(plan |run task |perform task )',
+          caseSensitive: false,
+        ).hasMatch(q);
     if (!remote && !attach) {
+      final auto = automaticSteps(q);
+      if (auto.isNotEmpty) {
+        record('Task: $q');
+        await execute(auto, question: q);
+        return;
+      }
       final request = deviceRequest(q);
       if (request != null) {
         await dispatch(request);
@@ -261,7 +356,7 @@ class _AgentState extends State<Agent> {
       final steps = diagnosticPlan(q);
       if (steps.isNotEmpty) {
         record('Task: $q');
-        await execute(steps);
+        await execute(steps, question: q);
         return;
       }
       if (loaded == null)
@@ -320,7 +415,7 @@ class _AgentState extends State<Agent> {
       if (plan) {
         record('Task: $q • proposed $reply');
         await save();
-        await execute(parsePlan(reply));
+        await execute(parsePlan(reply), question: q);
       } else {
         chat.addAll([
           'You${attach ? " • attachment" : ""}\n$q',
@@ -349,6 +444,30 @@ class _AgentState extends State<Agent> {
           }),
     child: Text(label),
   );
+  Widget bubble(BuildContext c, String entry, bool mine) {
+    final colors = Theme.of(c).colorScheme;
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(c).width * (mine ? 0.78 : 0.9),
+        ),
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: mine ? colors.primaryContainer : colors.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: SelectableText(
+          mine ? entry.replaceFirst(RegExp(r'^You\n'), '') : entry,
+          style: TextStyle(
+            color: mine ? colors.onPrimaryContainer : colors.onSurface,
+          ),
+        ),
+      ),
+    );
+  }
+
   ThemeData palette(Brightness b) => ThemeData(
     useMaterial3: true,
     colorScheme: ColorScheme.fromSeed(
@@ -375,18 +494,33 @@ class _AgentState extends State<Agent> {
         final colors = Theme.of(c).colorScheme;
         return Scaffold(
           appBar: AppBar(
-            title: const Text('Nexasis'),
-            actions: [
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: MediaQuery.sizeOf(c).width * 0.55,
-                ),
-                child: Text(
-                  loaded?['name'] ?? 'No model loaded',
+            leading: IconButton(
+              tooltip: 'Conversations',
+              icon: const Icon(Icons.history),
+              onPressed: busy ? null : () => run(history),
+            ),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tab == 0 ? titleOf(chat) : 'Nexasis',
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+                Text(
+                  loaded?['name'] ?? 'No model loaded',
+                  style: Theme.of(c).textTheme.bodySmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'New chat',
+                onPressed: busy ? null : () => run(() => switchChat(-1)),
+                icon: const Icon(Icons.edit_square),
               ),
-              const SizedBox(width: 16),
             ],
           ),
           body: SafeArea(
@@ -411,299 +545,311 @@ class _AgentState extends State<Agent> {
                     icon: const Icon(Icons.stop_circle_outlined),
                     label: const Text('Stop generation'),
                   ),
-                Expanded(
-                  child: ListView(
-                    key: ValueKey(tab),
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      if (tab == 0) ...[
-                        Text(
-                          'Private workspace',
-                          style: Theme.of(c).textTheme.headlineSmall,
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: input,
-                          enabled: !busy,
-                          minLines: 2,
-                          maxLines: 5,
-                          maxLength: 2000,
-                          decoration: const InputDecoration(
-                            hintText: 'Ask a question or describe a task',
-                          ),
-                        ),
-                        if (attachment != null)
-                          InputChip(
-                            avatar: const Icon(
-                              Icons.insert_drive_file_outlined,
-                            ),
-                            label: Text(
-                              attachment!['name'] ?? 'Attachment',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            onDeleted: busy
-                                ? null
-                                : () => run(removeAttachment),
-                          ),
-                        Row(
-                          children: [
-                            IconButton(
-                              tooltip: 'Attach file',
-                              icon: const Icon(Icons.attach_file),
-                              onPressed: busy ? null : () => run(pick),
-                            ),
-                            IconButton(
-                              tooltip: listening
-                                  ? 'Cancel voice input'
-                                  : 'Voice input',
-                              icon: Icon(
-                                listening ? Icons.stop_circle : Icons.mic_none,
-                              ),
-                              onPressed: listening
-                                  ? () => channel.invokeMethod('stopVoice')
-                                  : busy
-                                  ? null
-                                  : () => run(dictate),
-                            ),
-                            const Spacer(),
-                            FilledButton.icon(
-                              icon: const Icon(Icons.send),
-                              label: const Text('Send'),
-                              onPressed: busy ? null : () => run(() => ask()),
-                            ),
-                          ],
-                        ),
-                        if (listening)
-                          const Text('Voice input • Tap stop to cancel'),
-                        if (attachment == null)
-                          Wrap(
-                            spacing: 6,
-                            children: [
-                              OutlinedButton(
-                                onPressed: busy
-                                    ? null
-                                    : () => run(() => ask(plan: true)),
-                                child: const Text('Plan task'),
-                              ),
-                              if (online)
-                                OutlinedButton(
-                                  onPressed: busy
-                                      ? null
-                                      : () => run(() => ask(remote: true)),
-                                  child: const Text('Ask Ollama'),
+                if (tab == 0) ...[
+                  Expanded(
+                    child: ListView(
+                      key: ValueKey('chat-$current-${chat.length}'),
+                      reverse: true,
+                      padding: const EdgeInsets.all(14),
+                      children: [
+                        if (draft.isNotEmpty) SelectableText(draft),
+                        if (generating && input.text.isNotEmpty)
+                          bubble(c, input.text, true),
+                        for (final entry in chat.reversed)
+                          bubble(c, entry, entry.startsWith('You')),
+                        if (chat.isEmpty && !generating)
+                          Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: Column(
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_outlined,
+                                  size: 44,
+                                  color: colors.primary,
                                 ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'How can I help?',
+                                  style: Theme.of(c).textTheme.headlineSmall,
+                                ),
+                                const SizedBox(height: 12),
+                                const Text(
+                                  'Try “phone checkup” or “timer 5 minutes”. Device checks work without a model. Load a GGUF in Models for private chat.',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(c).height * 0.32,
+                    ),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Column(
+                        children: [
+                          TextField(
+                            controller: input,
+                            enabled: !busy,
+                            minLines: 1,
+                            maxLines: 3,
+                            maxLength: 2000,
+                            decoration: const InputDecoration(
+                              counterText: '',
+                              hintText: 'Ask a question or describe a task',
+                            ),
+                          ),
+                          if (attachment != null)
+                            InputChip(
+                              avatar: const Icon(
+                                Icons.insert_drive_file_outlined,
+                              ),
+                              label: Text(
+                                attachment!['name'] ?? 'Attachment',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onDeleted: busy
+                                  ? null
+                                  : () => run(removeAttachment),
+                            ),
+                          Row(
+                            children: [
+                              IconButton(
+                                tooltip: 'Attach file',
+                                icon: const Icon(Icons.attach_file),
+                                onPressed: busy ? null : () => run(pick),
+                              ),
+                              IconButton(
+                                tooltip: listening
+                                    ? 'Cancel voice input'
+                                    : 'Voice input',
+                                icon: Icon(
+                                  listening
+                                      ? Icons.stop_circle
+                                      : Icons.mic_none,
+                                ),
+                                onPressed: listening
+                                    ? () => channel.invokeMethod('stopVoice')
+                                    : busy
+                                    ? null
+                                    : () => run(dictate),
+                              ),
+                              const Spacer(),
+                              FilledButton.icon(
+                                icon: const Icon(Icons.send),
+                                label: const Text('Send'),
+                                onPressed: busy ? null : () => run(() => ask()),
+                              ),
                             ],
                           ),
-                        const Padding(
-                          padding: EdgeInsets.only(top: 12),
-                          child: Text(
-                            'Try “Open YouTube”, “alarm 07:30” or “timer 5 minutes”. For screen analysis, tap the paperclip and select a screenshot.',
-                          ),
-                        ),
-                        if (chat.isEmpty)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 20),
-                            child: Text(
-                              loaded == null
-                                  ? 'Try “check battery temperature” with Plan task. Device checks work offline without a model. For chat, load a trusted GGUF in Models.'
-                                  : 'Try “phone checkup” with Plan task. For screenshots, images, video, audio or PDF, pair a matching projector.',
+                          if (listening)
+                            const Text('Voice input • Tap stop to cancel'),
+
+                          if (online && attachment == null)
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => run(() => ask(remote: true)),
+                              child: const Text('Ask Ollama'),
                             ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ] else
+                  Expanded(
+                    child: ListView(
+                      key: ValueKey(tab),
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (tab == 1) ...[
+                          const Text(
+                            'Model library',
+                            style: TextStyle(fontSize: 24),
                           ),
-                        if (draft.isNotEmpty) SelectableText(draft),
-                        for (final entry in chat.reversed)
-                          Card(
-                            color: entry.startsWith('You\n')
-                                ? colors.secondaryContainer
-                                : colors.surfaceContainerHigh,
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: SelectableText(entry),
-                            ),
+                          const Text(
+                            'Import a GGUF up to 4 GiB. Large models may exceed available RAM. Only one model runs at a time. Reload after pairing.',
                           ),
-                      ],
-                      if (tab == 1) ...[
-                        const Text(
-                          'Model library',
-                          style: TextStyle(fontSize: 24),
-                        ),
-                        const Text(
-                          'Choose a quantized GGUF under 2 GB. Only one model runs at a time. Reload after pairing.',
-                        ),
-                        modelButton('Import GGUF', 'importLocalModel'),
-                        for (final m in models)
-                          Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    m['name'],
-                                    style: Theme.of(c).textTheme.titleMedium,
-                                  ),
-                                  Text(
-                                    '${(m["sizeBytes"] / 1048576).round()} MiB  ${m["vision"] ? "• Vision" : ""} ${m["audio"] ? "• Audio" : ""}',
-                                  ),
-                                  Wrap(
-                                    children: [
-                                      if (m['loaded'])
+                          modelButton('Import GGUF', 'importLocalModel'),
+                          for (final m in models)
+                            Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      m['name'],
+                                      style: Theme.of(c).textTheme.titleMedium,
+                                    ),
+                                    Text(
+                                      '${(m["sizeBytes"] / 1048576).round()} MiB  ${m["vision"] ? "• Vision" : ""} ${m["audio"] ? "• Audio" : ""}',
+                                    ),
+                                    Wrap(
+                                      children: [
+                                        if (m['loaded'])
+                                          modelButton(
+                                            'Unload',
+                                            'unloadLocalModel',
+                                          )
+                                        else
+                                          modelButton(
+                                            'Load',
+                                            'loadLocalModel',
+                                            m['name'],
+                                          ),
+                                        if (m['projector'])
+                                          modelButton(
+                                            'Remove projector',
+                                            'removeLocalProjector',
+                                            m['name'],
+                                          )
+                                        else
+                                          modelButton(
+                                            'Pair projector',
+                                            'pairLocalProjector',
+                                            m['name'],
+                                          ),
                                         modelButton(
-                                          'Unload',
-                                          'unloadLocalModel',
-                                        )
-                                      else
-                                        modelButton(
-                                          'Load',
-                                          'loadLocalModel',
+                                          'Delete',
+                                          'deleteLocalModel',
                                           m['name'],
                                         ),
-                                      if (m['projector'])
-                                        modelButton(
-                                          'Remove projector',
-                                          'removeLocalProjector',
-                                          m['name'],
-                                        )
-                                      else
-                                        modelButton(
-                                          'Pair projector',
-                                          'pairLocalProjector',
-                                          m['name'],
-                                        ),
-                                      modelButton(
-                                        'Delete',
-                                        'deleteLocalModel',
-                                        m['name'],
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
+                        ],
+                        if (tab == 2) ...[
+                          Text(
+                            'Device checks',
+                            style: Theme.of(c).textTheme.headlineSmall,
                           ),
-                      ],
-                      if (tab == 2) ...[
-                        Text(
-                          'Device checks',
-                          style: Theme.of(c).textTheme.headlineSmall,
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.monitor_heart_outlined),
-                          title: const Text('Phone checkup'),
-                          subtitle: const Text(
-                            'Battery, thermal status, RAM and storage • approve each step',
-                          ),
-                          onTap: busy
-                              ? null
-                              : () => run(
-                                  () =>
-                                      execute(diagnosticPlan('phone checkup')),
-                                ),
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.speed),
-                          title: const Text('Live dashboard'),
-                          subtitle: const Text(
-                            'Updates every 5 seconds while open',
-                          ),
-                          onTap: busy ? null : () => run(dashboard),
-                        ),
-                        for (final e in actions.entries)
                           ListTile(
-                            leading: const Icon(Icons.lock_outline),
-                            title: Text(e.value),
+                            leading: const Icon(Icons.monitor_heart_outlined),
+                            title: const Text('Phone checkup'),
+                            subtitle: const Text(
+                              'Battery, thermal status, RAM and storage • approve each step',
+                            ),
                             onTap: busy
                                 ? null
-                                : () => run(() => execute([e.key])),
+                                : () => run(
+                                    () => execute(
+                                      diagnosticPlan('phone checkup'),
+                                    ),
+                                  ),
                           ),
-                        const Divider(),
-                        const Text(
-                          'Task history',
-                          style: TextStyle(fontSize: 22),
-                        ),
-                        for (final entry in log)
-                          ListTile(title: SelectableText(entry)),
-                      ],
-                      if (tab == 3) ...[
-                        DropdownButton<ThemeMode>(
-                          value: theme,
-                          items: [
-                            for (final t in ThemeMode.values)
-                              DropdownMenuItem(
-                                value: t,
-                                child: Text('Theme • ${t.name}'),
-                              ),
-                          ],
-                          onChanged: busy
-                              ? null
-                              : (v) => run(() async {
-                                  theme = v!;
-                                  await save();
-                                }),
-                        ),
-                        TextField(
-                          controller: memory,
-                          enabled: !busy,
-                          maxLength: 480,
-                          maxLines: 3,
-                          decoration: const InputDecoration(
-                            labelText: 'Local memory • preferences',
+                          ListTile(
+                            leading: const Icon(Icons.speed),
+                            title: const Text('Live dashboard'),
+                            subtitle: const Text(
+                              'Updates every 5 seconds while open',
+                            ),
+                            onTap: busy ? null : () => run(dashboard),
                           ),
-                        ),
-                        FilledButton(
-                          onPressed: busy
-                              ? null
-                              : () => run(() async {
-                                  await save();
-                                  status = 'Saved on device';
-                                }),
-                          child: const Text('Save memory'),
-                        ),
-                        const Text(
-                          'Changes are included with local questions and saved with history. Up to 40 exchanges and 200 task events stay in app storage.',
-                        ),
-                        TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => run(() async {
-                                  if (await confirm(
-                                    'Permanently erase chat, task history and preferences?',
-                                  )) {
-                                    chat.clear();
-                                    log.clear();
-                                    memory.clear();
+                          for (final e in actions.entries)
+                            ListTile(
+                              leading: const Icon(Icons.lock_outline),
+                              title: Text(e.value),
+                              onTap: busy
+                                  ? null
+                                  : () => run(() => execute([e.key])),
+                            ),
+                          const Divider(),
+                          const Text(
+                            'Task history',
+                            style: TextStyle(fontSize: 22),
+                          ),
+                          for (final entry in log)
+                            ListTile(title: SelectableText(entry)),
+                        ],
+                        if (tab == 3) ...[
+                          DropdownButton<ThemeMode>(
+                            value: theme,
+                            items: [
+                              for (final t in ThemeMode.values)
+                                DropdownMenuItem(
+                                  value: t,
+                                  child: Text('Theme • ${t.name}'),
+                                ),
+                            ],
+                            onChanged: busy
+                                ? null
+                                : (v) => run(() async {
+                                    theme = v!;
                                     await save();
-                                  }
-                                }),
-                          child: const Text('Clear history and memory'),
-                        ),
-                        SwitchListTile(
-                          value: online,
-                          onChanged: busy
-                              ? null
-                              : (v) => setState(() => online = v),
-                          title: const Text('Optional Ollama'),
-                          subtitle: const Text(
-                            'Off at startup. Explicit send only.',
-                          ),
-                        ),
-                        if (online) ...[
-                          TextField(
-                            controller: server,
-                            decoration: const InputDecoration(
-                              labelText: 'HTTPS origin',
-                            ),
+                                  }),
                           ),
                           TextField(
-                            controller: remoteModel,
+                            controller: memory,
+                            enabled: !busy,
+                            maxLength: 480,
+                            maxLines: 3,
                             decoration: const InputDecoration(
-                              labelText: 'Model name',
+                              labelText: 'Local memory • preferences',
                             ),
                           ),
+                          FilledButton(
+                            onPressed: busy
+                                ? null
+                                : () => run(() async {
+                                    await save();
+                                    status = 'Saved on device';
+                                  }),
+                            child: const Text('Save memory'),
+                          ),
+                          const Text(
+                            'Changes are included with local questions and saved with history. Up to 40 exchanges per chat and 200 task events stay in app storage.',
+                          ),
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => run(() async {
+                                    if (await confirm(
+                                      'Permanently erase all chats, task history and preferences?',
+                                    )) {
+                                      threads = [[]];
+                                      current = 0;
+                                      log.clear();
+                                      memory.clear();
+                                      await save();
+                                    }
+                                  }),
+                            child: const Text('Clear history and memory'),
+                          ),
+                          SwitchListTile(
+                            value: online,
+                            onChanged: busy
+                                ? null
+                                : (v) => setState(() => online = v),
+                            title: const Text('Optional Ollama'),
+                            subtitle: const Text(
+                              'Off at startup. Explicit send only.',
+                            ),
+                          ),
+                          if (online) ...[
+                            TextField(
+                              controller: server,
+                              decoration: const InputDecoration(
+                                labelText: 'HTTPS origin',
+                              ),
+                            ),
+                            TextField(
+                              controller: remoteModel,
+                              decoration: const InputDecoration(
+                                labelText: 'Model name',
+                              ),
+                            ),
+                          ],
                         ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
               ],
             ),
           ),

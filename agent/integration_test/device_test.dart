@@ -25,13 +25,14 @@ void main() {
     );
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
-    await press("Plan task");
+    await press("Send");
     await press("Allow once");
     await tester.pumpAndSettle();
     expect(
       await channel.invokeMethod<String>("read"),
       contains("Battery temperature:"),
     );
+    await press('Tasks');
     await press(actions['device']!);
     await press('Cancel');
     await tester.pumpAndSettle();

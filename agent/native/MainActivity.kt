@@ -24,7 +24,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nexasis/agent")
-        models = LocalModelManager(applicationContext, { this }, importLimit = 1_999_999_999L) {
+        models = LocalModelManager(applicationContext, { this }, importLimit = 4L * 1024 * 1024 * 1024) {
             if (!closed) channel.invokeMethod("progress", it)
         }
         val prefs = getSharedPreferences("journal", MODE_PRIVATE)
@@ -51,7 +51,7 @@ class MainActivity : FlutterActivity() {
                     "device" -> result.success("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                     "storage" -> {
                         val disk = StatFs(filesDir.path)
-                        result.success("%.1f GiB available of %.1f GiB".format(disk.availableBytes / 1073741824.0, disk.totalBytes / 1073741824.0))
+                        result.success("Storage: %.1f GiB available of %.1f GiB".format(disk.availableBytes / 1073741824.0, disk.totalBytes / 1073741824.0))
                     }
                     "wifi", "bluetooth" -> {
                         startActivity(Intent(if (call.method == "wifi") Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_BLUETOOTH_SETTINGS))

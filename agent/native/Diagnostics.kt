@@ -33,7 +33,7 @@ internal class Diagnostics(private val context: Context) {
             BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "failure"
             else -> "unknown"
         }
-        return "Battery temperature: $temperature\n$percent • $status • Health: $health"
+        return "Battery temperature: $temperature\n$percent • $status • Android health status: $health"
     }
 
     fun memory(): String {

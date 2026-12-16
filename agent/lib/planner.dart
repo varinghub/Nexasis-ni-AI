@@ -117,3 +117,39 @@ DeviceRequest? deviceRequest(String input) {
   }
   return null;
 }
+
+List<String> automaticSteps(String input) {
+  final q = input.trim().toLowerCase();
+  if (RegExp(
+    r"\b(no|not|don't|never|mat|nahi|explain|define|tutorial|example|how to|what is a|what is ram|code|write|compare)\b",
+  ).hasMatch(q))
+    return [];
+  if (RegExp(r'^(open )?(wi-?fi|bluetooth) settings( kholo)?$').hasMatch(q))
+    return [q.contains('bluetooth') ? 'bluetooth' : 'wifi'];
+  if (RegExp(
+    r'\b(phone slow|phone is slow|mobile slow|phone lagging|phone checkup|device checkup)\b',
+  ).hasMatch(q))
+    return diagnosticPlan('phone checkup');
+  if (RegExp(
+    r'\b(device info|device information|android version|phone model)\b',
+  ).hasMatch(q))
+    return ['device'];
+  if (RegExp(
+    r'\b(check|show|read|my|mera|meri|kitni|kitna|batao|dikhao|phone|mobile|device|available|report|battery temperature|battery level|ram usage|storage space|thermal status)\b',
+  ).hasMatch(q))
+    return diagnosticPlan(q);
+  return [];
+}
+
+String sourcedReading(String key, String value) {
+  const sources = {
+    'battery': 'Android BatteryManager • battery sensor, not CPU',
+    'thermal': 'PowerManager • severity, no temperature',
+    'ram': 'ActivityManager • available memory estimate',
+    'storage': 'StatFs • app data partition',
+    'device': 'Android Build',
+  };
+  final source = sources[key];
+  if (source == null) return value;
+  return '$value\n$source • Read ${DateTime.now().toString().split(".").first}';
+}

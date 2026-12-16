@@ -1,3 +1,5 @@
+import 'planner.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -40,7 +42,9 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       final values = await Future.wait(
         ['battery', 'thermal', 'ram', 'storage'].map(
           (key) =>
-              const MethodChannel('nexasis/agent').invokeMethod<String>(key),
+              const MethodChannel('nexasis/agent')
+                  .invokeMethod<String>(key)
+                  .then((v) => sourcedReading(key, v ?? 'Unavailable')),
         ),
       );
       if (mounted) setState(() => data = values.join('\n\n'));
