@@ -218,3 +218,13 @@ String sourcedReading(String key, String value) {
   if (source == null) return value;
   return '$value\n$source • Read ${DateTime.now().toString().split(".").first}';
 }
+
+// Reject the entire proposal if any item is unsupported or opens an app.
+List<String> diagnosticProposal(String reply) {
+  try {
+    final steps = parsePlan(reply);
+    return steps.any(settingsActions.contains) ? [] : steps;
+  } on FormatException {
+    return [];
+  }
+}

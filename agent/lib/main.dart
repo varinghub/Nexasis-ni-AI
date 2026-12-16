@@ -25,6 +25,7 @@ class _AgentState extends State<Agent> {
   bool busy = true, generating = false, stopped = false, online = false;
   int contextSize = 0, cpuThreads = 0, outputLimit = 384;
   double temperature = 0.65;
+  bool planning = false;
   bool restore = true, loading = false;
   int? percent;
   Map<String, int> get tuning => {
@@ -196,7 +197,7 @@ class _AgentState extends State<Agent> {
               : 'Loading GGUF • $percent%';
         });
       }
-      if (mounted && generating && call.method == 'progress')
+      if (mounted && generating && !planning && call.method == 'progress')
         setState(() => draft = call.arguments['text'] ?? '');
     });
     run(() async {
@@ -454,7 +455,10 @@ class _AgentState extends State<Agent> {
                 q,
               ].join('\n\n');
         if (!mounted) return;
-        setState(() => generating = true);
+        setState(() {
+          generating = true;
+          planning = plan;
+        });
         reply =
             (await channel.invokeMethod<String>('generateLocal', {
               'messages': [
@@ -474,14 +478,21 @@ class _AgentState extends State<Agent> {
         draft = '';
       });
       if (plan) {
-        record('Task: $q • proposed $reply');
-        await save();
-        final proposed = parsePlan(reply);
-        if (proposed.any(settingsActions.contains)) {
-          throw const FormatException(
-            'Request the specific settings page directly, e.g. “open display settings”.',
+        final proposed = diagnosticProposal(reply);
+        if (proposed.isEmpty) {
+          record('Task: $q • no valid model plan');
+          await save();
+          final accepted = await confirm(
+            'The model did not provide a usable diagnostic plan. Try the standard phone checkup instead? Battery, thermal status, RAM and storage will each need approval.',
           );
+          record('Standard checkup • ${accepted ? "selected" : "declined"}');
+          await save();
+          if (accepted && mounted)
+            await execute(diagnosticPlan('phone checkup'), question: q);
+          return;
         }
+        record('Task: $q • proposed ${proposed.join(", ")}');
+        await save();
         await execute(proposed, question: q);
       } else {
         chat.addAll([

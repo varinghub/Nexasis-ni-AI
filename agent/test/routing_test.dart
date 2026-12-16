@@ -2,6 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexasis_agent/planner.dart';
 
 void main() {
+  test("invalid model output cannot invoke a tool", () {
+    expect(diagnosticProposal("String device = Android 12"), isEmpty);
+    expect(diagnosticProposal("battery,wifi"), isEmpty);
+    expect(diagnosticProposal("NONE"), isEmpty);
+    expect(diagnosticProposal("uptime,saver"), ["uptime", "saver"]);
+  });
   test('multilingual checks keep order without duplicates', () {
     expect(automaticSteps('Uptime aur RAM phir battery aur RAM batao'), [
       'uptime',
