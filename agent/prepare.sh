@@ -13,4 +13,5 @@ sed -i 's/android:label="nexasisagent"/android:allowBackup="false" android:label
 sed -i '/<manifest/a\    <uses-permission android:name="android.permission.INTERNET" />' android/app/src/main/AndroidManifest.xml
 sed -i '/<manifest/a\    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" /><queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>' android/app/src/main/AndroidManifest.xml
 sed -i '/<manifest/a\    <uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-feature android:name="android.hardware.microphone" android:required="false"/><queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>' android/app/src/main/AndroidManifest.xml
+sed -i '/release {/a\            isMinifyEnabled = false; isShrinkResources = false' android/app/build.gradle.kts
 flutter pub get

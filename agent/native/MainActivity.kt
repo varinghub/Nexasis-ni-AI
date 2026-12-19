@@ -16,6 +16,8 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private lateinit var models: LocalModelManager
+    private var transfer: MethodChannel.Result? = null
+    private var payload: String? = null
     private var pending: MethodChannel.Result? = null
     private val io = Executors.newSingleThreadExecutor()
     private val voice = Dictation(this)
@@ -31,6 +33,22 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
             try {
                 if (!models.handle(call, result)) when (call.method) {
+                    "snapshot" -> result.success(snapshot())
+                    "export", "import" -> {
+                        check(transfer == null)
+                        val export = call.method == "export"
+                        val picker = Intent(if(export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT).apply {
+                            type = "application/json"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+                            if(export) putExtra(Intent.EXTRA_TITLE,"Nexasis-backup.json")
+                        }
+                        val body = call.arguments as? String
+                        require(!export || (body != null && body.toByteArray().size <= 16777216)) { "Backup exceeds 16 MiB." }
+                        startActivityForResult(picker, if(export) 5110 else 5111)
+                        transfer = result
+                        payload = body
+                    }
                     "read" -> result.success(prefs.getString("state", null))
                     "write" -> {
                         val state = call.arguments as String
@@ -103,6 +121,37 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         when (requestCode) {
+            5110, 5111 -> {
+                val reply = transfer ?: return
+                val body = payload
+                transfer = null
+                payload = null
+                val uri = data?.data
+                if(resultCode != Activity.RESULT_OK || uri == null) return reply.success(null)
+                io.execute {
+                    try {
+                        val value = if(requestCode == 5110) {
+                            requireNotNull(contentResolver.openOutputStream(uri,"wt")).use { it.write(requireNotNull(body).toByteArray()) }
+                            "Saved"
+                        } else {
+                            requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
+                                val text = StringBuilder()
+                                val buffer = CharArray(8192)
+                                while(true) {
+                                    val n = reader.read(buffer)
+                                    if(n < 0) break
+                                    require(text.length+n <= 16777216) { "Backup too large" }
+                                    text.append(buffer,0,n)
+                                }
+                                text.toString()
+                            }
+                        }
+                        runOnUiThread { if(!closed) reply.success(value) }
+                    } catch(e: Exception) {
+                        runOnUiThread { if(!closed) reply.error("BACKUP",e.message,null) }
+                    }
+                }
+            }
             LocalModelManager.PICK_MODEL -> models.picked(resultCode, data)
             5102 -> {
                 val result = pending ?: return

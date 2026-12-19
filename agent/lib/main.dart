@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'planner.dart';
 import 'dashboard.dart';
+import 'backup.dart';
 import 'ollama.dart';
 
 void main() => runApp(const Agent());
@@ -204,20 +205,8 @@ class _AgentState extends State<Agent> {
       final raw = await channel.invokeMethod<String>('read');
       if (raw != null && mounted) {
         final data = jsonDecode(raw);
-        threads = data['threads'] == null
-            ? [List<String>.from(data['chat'])]
-            : (data['threads'] as List)
-                  .map((e) => List<String>.from(e))
-                  .toList();
-        current = data['current'] ?? 0;
-        log = List<String>.from(data['log']);
-        memory.text = data['memory'];
-        theme = ThemeMode.values.byName(data['theme']);
-        contextSize = data['context'] ?? 0;
-        cpuThreads = data['threadsCount'] ?? 0;
-        outputLimit = data['outputLimit'] ?? 384;
-        temperature = (data['temperature'] as num?)?.toDouble() ?? 0.65;
-        restore = data['restore'] ?? true;
+        applyData(data);
+        samples.addAll(List<Sample>.from(data['samples'] ?? []));
       }
       if (mounted && restore) await loadModel('restoreLocalModel');
     });
@@ -233,21 +222,72 @@ class _AgentState extends State<Agent> {
     super.dispose();
   }
 
+  final samples = <Sample>[];
+  void applyData(Map<String, dynamic> data) {
+    threads = data['threads'] == null
+        ? [List<String>.from(data['chat'])]
+        : (data['threads'] as List).map((e) => List<String>.from(e)).toList();
+    current = data['current'] ?? 0;
+    log = List<String>.from(data['log']);
+    memory.text = data['memory'];
+    theme = ThemeMode.values.byName(data['theme']);
+    contextSize = data['context'] ?? 0;
+    cpuThreads = data['threadsCount'] ?? 0;
+    outputLimit = data['outputLimit'] ?? 384;
+    temperature = (data['temperature'] as num?)?.toDouble() ?? 0.65;
+    restore = data['restore'] ?? true;
+  }
+
+  Map<String, dynamic> backupData() => {
+    'format': 'nexasis-1',
+    'threads': threads,
+    'current': current,
+    'log': log,
+    'memory': memory.text,
+    'theme': theme.name,
+    'threadsCount': cpuThreads,
+    'context': contextSize,
+    'outputLimit': outputLimit,
+    'temperature': temperature,
+    'restore': restore,
+  };
   Future<void> save() => channel.invokeMethod<void>(
     'write',
-    jsonEncode({
-      'threads': threads,
-      'current': current,
-      'log': log,
-      'memory': memory.text,
-      'theme': theme.name,
-      'threadsCount': cpuThreads,
-      'context': contextSize,
-      'outputLimit': outputLimit,
-      'temperature': temperature,
-      'restore': restore,
-    }),
+    jsonEncode({...backupData(), 'samples': samples}),
   );
+  Future<void> exportBackup() async {
+    if (!await confirm(
+      'Save chats, memory, task log and preferences as unencrypted JSON? Keep it private. Models, attachments and graphs are excluded.',
+    ))
+      return;
+    final result = await channel.invokeMethod<String>(
+      'export',
+      jsonEncode(backupData()),
+    );
+    if (result != null) status = 'Backup saved';
+  }
+
+  Future<void> importBackup() async {
+    final raw = await channel.invokeMethod<String>('import');
+    if (raw == null) return;
+    final data = parseBackup(raw);
+    if (!await confirm(
+      'Replace all chats, memory, task log and preferences with ${data["threads"].length} conversations from this backup? Only restore files you trust.',
+    ))
+      return;
+    final previous = backupData();
+    try {
+      applyData(data);
+      await save();
+    } catch (_) {
+      applyData(previous);
+      rethrow;
+    }
+    input.clear();
+    await removeAttachment();
+    status = 'Backup restored. Reload the model to apply inference settings.';
+  }
+
   void record(String event) {
     log.insert(
       0,
@@ -351,14 +391,14 @@ class _AgentState extends State<Agent> {
 
   Future<void> dashboard() async {
     final ok = await confirm(
-      'Read battery, thermal status, RAM and storage every 5 seconds while this dashboard is open?',
+      'Read battery, thermal status, power saver, RAM and storage every 5 seconds while open? The last 360 samples stay on this device.',
     );
     record('Live diagnostics • ${ok ? "approved" : "cancelled"}');
     await save();
     if (!mounted || !ok) return;
     await showDialog<void>(
       context: nav.currentState!.overlay!.context,
-      builder: (_) => const Dashboard(),
+      builder: (_) => Dashboard(samples: samples, save: save, live: true),
     );
     record('Live diagnostics stopped');
     await save();
@@ -906,6 +946,21 @@ class _AgentState extends State<Agent> {
                             ),
                             onTap: busy ? null : () => run(dashboard),
                           ),
+                          ListTile(
+                            leading: const Icon(Icons.insights),
+                            title: const Text('Saved readings'),
+                            subtitle: Text('${samples.length} of 360 samples'),
+                            onTap: busy
+                                ? null
+                                : () => showDialog<void>(
+                                    context: c,
+                                    builder: (_) => Dashboard(
+                                      samples: samples,
+                                      save: save,
+                                      live: false,
+                                    ),
+                                  ),
+                          ),
                           for (final e in actions.entries)
                             ListTile(
                               leading: const Icon(Icons.lock_outline),
@@ -923,6 +978,33 @@ class _AgentState extends State<Agent> {
                             ListTile(title: SelectableText(entry)),
                         ],
                         if (tab == 3) ...[
+                          ListTile(
+                            leading: const Icon(Icons.file_upload_outlined),
+                            title: const Text('Export backup'),
+                            subtitle: const Text(
+                              'Chats, memory, activity and settings • plain JSON',
+                            ),
+                            onTap: busy ? null : () => run(exportBackup),
+                          ),
+                          ListTile(
+                            leading: const Icon(Icons.restore),
+                            title: const Text('Restore backup'),
+                            onTap: busy ? null : () => run(importBackup),
+                          ),
+                          ListTile(
+                            leading: const Icon(Icons.delete_outline),
+                            title: const Text('Clear device readings'),
+                            onTap: busy
+                                ? null
+                                : () => run(() async {
+                                    if (await confirm(
+                                      'Erase all saved device readings?',
+                                    )) {
+                                      samples.clear();
+                                      await save();
+                                    }
+                                  }),
+                          ),
                           DropdownButton<ThemeMode>(
                             value: theme,
                             items: [
@@ -965,10 +1047,11 @@ class _AgentState extends State<Agent> {
                                 ? null
                                 : () => run(() async {
                                     if (await confirm(
-                                      'Permanently erase all chats, task history and preferences?',
+                                      'Permanently erase all chats, readings, task history and preferences?',
                                     )) {
                                       threads = [[]];
                                       current = 0;
+                                      samples.clear();
                                       log.clear();
                                       memory.clear();
                                       await save();

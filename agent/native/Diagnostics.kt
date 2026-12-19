@@ -49,3 +49,23 @@ internal class Diagnostics(private val context: Context) {
         return "Android thermal severity: ${severity.getOrNull(status) ?: "unknown"}"
     }
 }
+
+internal fun Context.snapshot(): Map<String, Any?> {
+    val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    val temp = battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+    val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 0) ?: 0
+    val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+    val mem = ActivityManager.MemoryInfo()
+    getSystemService(ActivityManager::class.java)!!.getMemoryInfo(mem)
+    val disk = android.os.StatFs(filesDir.path)
+    val power = getSystemService(PowerManager::class.java)!!
+    return mapOf(
+        "time" to System.currentTimeMillis(),
+        "temperature" to temp?.takeUnless { it == Int.MIN_VALUE }?.div(10.0),
+        "battery" to if (scale > 0 && level in 0..scale) level * 100.0 / scale else null,
+        "thermal" to power.currentThermalStatus,
+        "ram" to mem.availMem / 1073741824.0, "ramTotal" to mem.totalMem / 1073741824.0,
+        "disk" to disk.availableBytes / 1073741824.0, "diskTotal" to disk.totalBytes / 1073741824.0,
+        "low" to mem.lowMemory, "saver" to power.isPowerSaveMode
+    )
+}

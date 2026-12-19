@@ -39,6 +39,13 @@ void main() {
       contains("Time since boot:"),
     );
     await press('Tasks');
+    await press("Live dashboard");
+    await press("Allow once");
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining("Last sample"), findsOneWidget);
+    await press("Stop");
+    await tester.pumpAndSettle();
+    expect(await channel.invokeMethod<String>("read"), contains("ramTotal"));
     await press(actions['device']!);
     await press('Cancel');
     await tester.pumpAndSettle();
